@@ -2,7 +2,7 @@
 
 **Tournament Edition — 2026 R01** | Organizer **v2.5.6** · Driver **v1.0**
 
-![TDJ Championship concept cover](docs/images/github-cover.svg)
+![TDJ Championship — concept cover](docs/images/github-cover.jpg)
 
 > **PRIVATE REPOSITORY.** The Organizer package is reserved for the tournament organizer. Do not distribute its source or installation package to competitors. This is a beta project, not a validated production release.
 
@@ -32,16 +32,28 @@ TDJ is an Assetto Corsa tournament-control toolkit with separate Content Manager
 
 ## Images | الصور
 
-The project archive contains six prepared screenshots and concept previews in `docs/images/`. These binary files are **not yet uploaded to GitHub**. After uploading, the full image gallery can be restored from the packaged README.
+> **Note:** Design-concept illustrations and actual gameplay screenshots are labelled separately. Concept art is not a screenshot of v2.5.6.
+
+| Organizer layout — design concept | Messages / Chat — design concept |
+|:---:|:---:|
+| ![Organizer design concept](docs/images/organizer-layout-concept.jpg) | ![Messages dock design concept](docs/images/messages-panel-concept.png) |
+
+**Driver HUD — design concept**
+
+![Driver HUD design concept](docs/images/driver-hud-concept.png)
+
+| Organizer panel — actual earlier build | Quick Replay — actual earlier build |
+|:---:|:---:|
+| ![Organizer actual earlier screenshot](docs/images/organizer-actual-earlier-build.jpg) | ![Quick Replay actual earlier screenshot](docs/images/quick-replay-actual-earlier-build.jpg) |
 
 ## Download and installation | التحميل والتثبيت
 
-**Installer and source upload pending.** The complete archive is prepared separately; this repository currently contains the documentation and preview images. Once uploaded, installers will be under [`releases/`](releases/):
+**Installer packages are uploaded** to [`releases/`](releases/), and project source files are available under [`src/`](src/):
 
 | Audience | File |
 | --- | --- |
-| Organizer only | `TDJ_Organizer_2026R01_v2.5.6_MESSAGES_SINGLE_HEADER_CM.zip` |
-| Drivers | `TDJ_Driver_2026R01_v1.0_CHAT_HUD_CM.zip` |
+| Organizer only | [TDJ_Organizer_2026R01_v2.5.6_MESSAGES_SINGLE_HEADER_CM.zip](releases/TDJ_Organizer_2026R01_v2.5.6_MESSAGES_SINGLE_HEADER_CM.zip) |
+| Drivers | [TDJ_Driver_2026R01_v1.0_CHAT_HUD_CM.zip](releases/TDJ_Driver_2026R01_v1.0_CHAT_HUD_CM.zip) |
 
 1. Close Assetto Corsa completely.
 2. Drag the appropriate ZIP file into **Content Manager** and install.
@@ -52,12 +64,10 @@ The project archive contains six prepared screenshots and concept previews in `d
 ## Upload status
 
 - [x] Repository is private
-- [x] README and core documentation uploaded
-- [ ] Source files under `src/` pending upload
-- [ ] Binary installers under `releases/` pending upload
-- [ ] Preview images under `docs/images/` pending upload
-
-The packaged project archive contains the complete directory structure. Do not treat this README as confirmation that installers are available from GitHub yet.
+- [x] README and documentation uploaded
+- [x] Source files under `src/` uploaded
+- [x] Installer archives under `releases/` uploaded
+- [x] Six preview images under `docs/images/` uploaded
 
 ## Repository layout
 
