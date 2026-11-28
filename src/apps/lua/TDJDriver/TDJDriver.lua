@@ -1,0 +1,422 @@
+-- TDJ Championship v2.4.8: Start Lights behaviour traced from actual 2026-11-24 video.
+-- Recorded START: OFF -> R--- (1s) -> RR-- (1s) -> RRR- (1s) -> ---G (2s) -> OFF.
+-- Audio verified against Start_Lights original MP3s: shortBeep x3 then longBeep x1.
+-- Recorded manual YELLOW: YYYY with longBeep repeating approximately every 2s.
+-- Manual RED/STOP uses RRRR based on organizer's stated requirement (not shown in clip).
+-- No invented simultaneous red-to-green fade. Other TDJ features unchanged.
+local state={seq=-1,mode=1,lead=-1,chase=-1,leadName='',chaseName='',light=0,winner=-1,score=0,maxScore=100,
+  result='',resultTime=-1000,announcement='',announceTime=-1000,published=0,online=false,messageCleared=false}
+local eventError=nil
+local audioPlayers={}
+local yellowElapsed=0
+-- The audio files are byte-identical to the supplied Start_Lights.rar sounds.
+-- Keep sound source independent from the visual lamp layout.
+local function tone(name)
+  local filename=(name=='short') and 'shortBeep.mp3' or ((name=='long') and 'longBeep.mp3' or nil)
+  if not filename then return end
+  local ok,err=pcall(function()
+    local player=audioPlayers[filename]
+    if not player then
+      player=ui.MediaPlayer()
+      player:setSource('./'..filename):setAutoPlay(false)
+      player:setVolume(0.9)
+      audioPlayers[filename]=player
+    end
+    player:play()
+  end)
+  if not ok and ac.log then ac.log('TDJ Driver audio: '..tostring(err)) end
+end
+-- Stage IDs shared with TDJ Organizer Python and TDJChampBridge.
+-- 0 idle/off, 1 red 1, 2 red 2, 3 red 3, 4 fourth green GO,
+-- 5 manual red STOP, 6 manual yellow, 7 manual HOLD (all red).
+local function applyLight(stage)
+  stage=math.max(0,math.min(7,tonumber(stage) or 0))
+  if stage~=state.light then
+    state.light=stage
+    yellowElapsed=0
+    if stage>=1 and stage<=3 then tone('short')
+    elseif stage==4 or stage==6 or stage==7 then tone('long') end
+  end
+end
+local function updateYellowSound(dt)
+  if state.light~=6 then return end
+  yellowElapsed=yellowElapsed+math.max(0,tonumber(dt) or 0)
+  if yellowElapsed>=2.0 then
+    yellowElapsed=yellowElapsed%2.0
+    tone('long')
+  end
+end
+local resultByCode = {[1]='LEAD',[2]='CHASE',[3]='OMT',[4]='PASS',
+  [5]='FAIL',[6]='SCORE',[7]='ZERO'}
+local function applyEvent(event)
+  if not event then return end
+  local seq=tonumber(event.seq) or -1
+  if seq<=state.seq then return end
+  state.seq=seq; state.online=true
+  state.mode=tonumber(event.mode) or 1
+  state.lead=tonumber(event.lead) or -1
+  state.chase=tonumber(event.chase) or -1
+  state.leadName=tostring(event.leadName or '')
+  state.chaseName=tostring(event.chaseName or '')
+  applyLight(event.light)
+  state.winner=tonumber(event.winner) or -1
+  state.score=tonumber(event.score) or 0
+  state.maxScore=math.max(1,tonumber(event.maxScore) or 100)
+  state.published=tonumber(event.published) or 0
+  -- Keep results through SYNC, messages, and new light commands; only an explicit
+  -- HIDE or new round clears them. This also restores results for late joiners.
+  local newResult=state.published==1 and (resultByCode[tonumber(event.resultCode) or 0] or '') or ''
+  if event.op==4 and newResult~='' then
+    state.resultTime=os.clock()
+    state.announcement=''
+    state.messageCleared=true
+  end
+  state.result=newResult
+  if event.op==3 then
+    state.announcement=tostring(event.text or '')
+    state.announceTime=os.clock()
+    state.messageCleared=false
+  elseif event.op==5 then
+    state.announcement=''
+    state.announceTime=-1000
+    state.messageCleared=true
+  elseif event.op==6 then
+    state.announcement=''
+    state.announceTime=-1000
+    state.messageCleared=false
+    state.result=''
+  end
+end
+
+-- Detached message channel. This does not alter the race mode, start lights or score.
+local chatSeq=-1
+local function applyChat(event, localPreview)
+  if not event then return end
+  local seq=tonumber(event.seq) or -1
+  if seq<=chatSeq then return end
+  chatSeq=seq
+  local mode=tonumber(event.mode) or 1
+  if mode==2 and not localPreview then
+    local own=ac.getCar(0)
+    local ownID=own and tonumber(own.sessionID) or -1
+    if ownID<0 or tonumber(event.target)~=ownID then return end
+  end
+  -- An announcement can arrive before the first SYNC; show it immediately.
+  state.online=true
+  if mode==4 then
+    state.announcement=''
+    state.announceTime=-1000
+    state.messageCleared=true
+    return
+  end
+  local text=tostring(event.text or '')
+  if text=='' then return end
+  state.announcement=text
+  state.announceTime=os.clock()
+  state.messageCleared=false
+end
+local chatRegistered=false
+local chatRetry=0
+local function registerChatNetwork()
+  if chatRegistered then return end
+  local ok,sim=pcall(ac.getSim)
+  if not ok or not sim or sim.isOnlineRace~=true then return end
+  local success,handle=pcall(function()
+    return ac.OnlineEvent({
+      key=ac.StructItem.key('TDJChat-2026-R01-V1'),
+      seq=ac.StructItem.int32(),mode=ac.StructItem.int32(),
+      target=ac.StructItem.int32(),text=ac.StructItem.string(96)
+    },function(sender,event) applyChat(event,false) end)
+  end)
+  if success and type(handle)=='function' then
+    chatRegistered=true
+  elseif ac.log then
+    ac.log('TDJ Driver: chat transport not ready: '..tostring(handle))
+  end
+end
+-- ac.OnlineEvent is available in online sessions; offline Practice/Replay must
+-- never hide local messages/results behind a network error banner.
+local networkReady=false
+local networkRetry=0
+local lastLoggedNetworkError=nil
+local function onlineSession()
+  local ok,sim=pcall(ac.getSim)
+  return ok and sim and sim.isOnlineRace==true
+end
+local function registerNetwork()
+  if networkReady or not onlineSession() then return end
+  local ok,handle=pcall(function()
+    return ac.OnlineEvent({
+      key=ac.StructItem.key('TDJChamp-2026-R01-V2'),
+      seq=ac.StructItem.int32(),op=ac.StructItem.int32(),mode=ac.StructItem.int32(),
+      lead=ac.StructItem.int32(),chase=ac.StructItem.int32(),light=ac.StructItem.int32(),
+      winner=ac.StructItem.int32(),score=ac.StructItem.int32(),maxScore=ac.StructItem.int32(),
+      published=ac.StructItem.int32(),text=ac.StructItem.string(96),
+      leadName=ac.StructItem.string(40),chaseName=ac.StructItem.string(40),
+      resultCode=ac.StructItem.int32()
+    },function(sender,event) applyEvent(event) end)
+  end)
+  if ok and type(handle)=='function' then
+    networkReady=true
+    eventError=nil
+    lastLoggedNetworkError=nil
+    if ac.log then ac.log('TDJ Driver: online event registration ready') end
+  else
+    eventError=tostring(ok and 'no event handle' or handle)
+    if lastLoggedNetworkError~=eventError and ac.log then
+      ac.log('TDJ Driver: online event registration failed: '..eventError)
+      lastLoggedNetworkError=eventError
+    end
+  end
+end
+-- Only register transport when online; local organizer HUD uses its own file bridge.
+registerNetwork()
+local function updateNetwork(dt)
+  if networkReady or not onlineSession() then return end
+  networkRetry=networkRetry+math.max(0,tonumber(dt) or 0)
+  if networkRetry>=3 then
+    networkRetry=0
+    registerNetwork()
+  end
+end
+
+local function carName(session)
+  if not session or session<0 then return '--' end
+  local sim=ac.getSim()
+  local count=tonumber(sim and sim.carsCount) or 0
+  for i=0,math.min(127,count-1) do
+    local car=ac.getCar(i)
+    if car and car.isConnected~=false and tonumber(car.sessionID)==session then
+      return tostring(ac.getDriverName(i) or 'DRIVER')
+    end
+  end
+  return 'DRIVER #'..tostring(session)
+end
+local function driverName(role)
+  local explicit=role=='lead' and state.leadName or state.chaseName
+  if explicit and explicit~='' then return explicit end
+  return carName(role=='lead' and state.lead or state.chase)
+end
+local function headline()
+  -- Connection faults are logged, not shown over a marshal announcement.
+  if not state.online then return 'WAITING FOR ORGANIZER' end
+  -- Recall is urgent: always override the result or older announcement.
+  if state.light==7 then return 'RETURN TO START LINE  |  العودة إلى خط الانطلاق' end
+  if state.light==5 then return 'STOP  |  توقف' end
+  if state.light==4 then return 'GO!  |  انطلق' end
+  if state.light==6 then return 'YELLOW — GET READY  |  استعد' end
+  if state.light>=1 and state.light<=3 then return 'START SEQUENCE  |  انتظر الأخضر' end
+  if state.announcement~='' and state.announceTime>=state.resultTime then
+    return state.announcement
+  end
+  if state.published==1 and state.result~='' then
+    local code=state.result
+    if code=='LEAD' then return driverName('lead')..' WINS' end
+    if code=='CHASE' then return driverName('chase')..' WINS' end
+    if code=='SCORE' then return 'QUALIFYING: '..state.score..' / '..state.maxScore end
+    if code=='OMT' then return 'ONE MORE TIME' end
+    if code=='ZERO' then return 'ZERO RUN' end
+    if code=='PASS' then return 'PASS' end
+    if code=='FAIL' then return 'FAIL' end
+    return code
+  end
+  if state.announcement~='' then return state.announcement end
+  if state.messageCleared then return '' end
+  if state.mode==3 then return 'QUALIFYING RUN  |  الجولة التأهيلية' end
+  if state.mode==2 then return 'SOLO RUN  |  الجولة الفردية' end
+  return 'DRIVERS TO START LINE  |  توجه إلى خط الانطلاق'
+end
+
+local function paintText(t,size,x,y,color,center,maxWidth)
+  t=tostring(t or '')
+  if maxWidth then
+    -- Use font metrics where supported; no tiny fixed font for announcements.
+    if ui.measureDWriteText then
+      local success,measured=pcall(ui.measureDWriteText,t,size)
+      if success and measured and measured.x then
+        while measured.x>maxWidth and size>16 do
+          size=size-1
+          success,measured=pcall(ui.measureDWriteText,t,size)
+          if not success or not measured or not measured.x then break end
+        end
+      end
+    else
+      size=math.max(17, math.min(size, maxWidth / math.max(1,#t*.52)))
+    end
+  end
+  if center then
+    local success,measured=pcall(function() return ui.measureDWriteText(t,size) end)
+    if success and measured and measured.x then x=x-measured.x/2 end
+  end
+  if ui.dwriteDrawText then
+    local done=pcall(ui.dwriteDrawText,t,size,vec2(math.max(5,x),y),color)
+    if done then return end
+  end
+  ui.setCursor(vec2(math.max(5,x),y));ui.text(t)
+end
+local colors={rgbm(0.99,0.68,0.09,1),rgbm(0.77,0.98,0.20,1),
+  rgbm(0.27,0.91,0.62,1),rgbm(0.21,0.71,0.93,1),rgbm(0.84,0.31,0.99,1)}
+local white=rgbm(1,1,1,1)
+local dark=rgbm(0.07,0.08,0.09,0.95)
+local RED=rgbm(1,.08,.13,1)
+local YELLOW=rgbm(1,.89,.02,1)
+local GREEN=rgbm(.35,1,.04,1)
+local function gradientColor(t)
+  local n=math.min(4,math.max(1,math.floor(t*4)+1))
+  local a=(t*4)-(n-1)
+  local c1,c2=colors[n],colors[n+1]
+  return rgbm(c1.r+(c2.r-c1.r)*a,c1.g+(c2.g-c1.g)*a,c1.b+(c2.b-c1.b)*a,1)
+end
+-- Reference video: first three red lamps fill left-to-right; GO lights only fourth green.
+-- Manual RED/STOP: all four red. Manual YELLOW: all four yellow.
+local OFF=rgbm(.29,.31,.34,1)
+local function lampColor(i)
+  local stage=state.light
+  if stage>=1 and stage<=3 then return i<=stage and RED or OFF end
+  if stage==4 then return i==4 and GREEN or OFF end
+  if stage==5 or stage==7 then return RED end
+  if stage==6 then return YELLOW end
+  return OFF
+end
+function script.windowMain(dt)
+  -- Preserve the existing 960x112 readable HUD dimensions and placement.
+  local w,h=960,124
+  ui.drawRectFilled(vec2(0,0),vec2(w,h),rgbm(.05,.06,.08,.91),23)
+  for i=0,47 do
+    local x=9+i*(942/48)
+    ui.drawRectFilled(vec2(x,9),vec2(x+942/48+0.8,91),gradientColor((i+.5)/48),0)
+  end
+  -- Inner dark panels match the Start Lights reference bar.
+  ui.drawRectFilled(vec2(28,46),vec2(265,77),dark,8)
+  ui.drawRectFilled(vec2(695,46),vec2(932,77),dark,8)
+  ui.drawRectFilled(vec2(365,11),vec2(595,48),rgbm(0,0,0,0.97),19)
+  local chasemode=state.mode==1
+  local left=chasemode and driverName('chase') or driverName('lead')
+  local right=chasemode and driverName('lead') or (state.mode==3 and 'QUALIFYING' or 'SOLO RUN')
+  paintText(chasemode and 'CHASE' or 'DRIVER',25,146,12,rgbm(0,0,0,1),true,240)
+  paintText(chasemode and 'LEAD' or (state.mode==3 and 'QUALIFYING' or 'SOLO'),25,813,12,rgbm(0,0,0,1),true,240)
+  -- DWrite visually renders lower than its Y anchor. Use Y=41 to center
+  -- both driver names within their 46..77 dark strips (not beneath them).
+  paintText(left,25,146,41,rgbm(1,.97,.15,1),true,215)
+  paintText(right,25,813,41,rgbm(1,.97,.15,1),true,215)
+  for i=1,4 do
+    local center=vec2(397+(i-1)*54.5,29)
+    ui.drawCircleFilled(center,17,lampColor(i))
+    if ui.drawCircle then ui.drawCircle(center,17.4,rgbm(.06,.07,.09,.9),2) end
+  end
+  -- Real OAA badge to the LEFT of the original Oman Digital Motorsports wordmark.
+  -- A compact center-only placement keeps names, lamps and announcements unobstructed.
+  -- Image lies directly under start lights and over message strip.
+  if ui.drawImage then
+    local ok=pcall(ui.drawImage,'./championship_logos.png',vec2(368,49),vec2(592,92),white)
+    if not ok and ac.log and not state._logoErrorLogged then
+      state._logoErrorLogged=true
+      ac.log('TDJ Driver: logo image unavailable')
+    end
+  end
+  ui.drawRectFilled(vec2(9,93),vec2(951,121),rgbm(.12,.13,.15,.98),6)
+  local message=headline()
+  local msgSize=#message<=46 and 24 or 20
+  -- Lift the message slightly for balanced upper/lower padding.
+  if message~='' then paintText(message,msgSize,480,87,white,true,910) end
+end
+
+-- Organizer edition only: same driver HUD also displays OWN local messages.
+-- CSP OnlineEvent broadcasts might not echo back to the sender; local state fixes that.
+-- No external process or second server needed.
+local localFolder = os.getenv('LOCALAPPDATA')
+if not localFolder then
+  local p = os.getenv('USERPROFILE')
+  if p then localFolder = p .. '\\AppData\\Local' end
+end
+local commandFile = localFolder and (localFolder .. '\\TDJRaceControl\\champ_command.txt') or nil
+local chatCommandFile = localFolder and (localFolder .. '\\TDJRaceControl\\champ_chat_command.txt') or nil
+local localChatSeq=-1
+
+local localLastSequence = -1
+if commandFile then
+  local prior=io.open(commandFile,'rb')
+  if prior then
+    local data=prior:read(50);prior:close()
+    local old=tonumber(data and data:match('^(%d+)|'))
+    if old then localLastSequence=old end
+  end
+end
+if chatCommandFile then
+  local previous=io.open(chatCommandFile,'rb')
+  if previous then
+    local data=previous:read(60);previous:close()
+    local old=tonumber(data and data:match('^(%d+)|'))
+    if old then localChatSeq=old end
+  end
+end
+local pollLocal = 0
+local function decodeHex(data)
+  if not data or #data % 2 ~= 0 or #data > 192 then return '' end
+  return (data:gsub('..',function(v) return string.char(tonumber(v,16) or 32) end))
+end
+local function carSession(index)
+  index = tonumber(index) or -1
+  if index < 0 or index > 127 then return -1 end
+  local car = ac.getCar(index)
+  return car and tonumber(car.sessionID) or -1
+end
+local function readLocalCommand()
+  if not commandFile then return end
+  local f=io.open(commandFile,'rb')
+  if not f then return end
+  local raw=f:read('*a'); f:close()
+  if type(raw)~='string' or #raw>1024 then return end
+  local t={}
+  for chunk in (raw:gsub('[\r\n]+$','') .. '|'):gmatch('(.-)|') do
+    t[#t+1]=chunk
+  end
+  if #t<14 then return end
+  local seq=tonumber(t[1])
+  if not seq or seq<=localLastSequence then return end
+  localLastSequence=seq
+  -- The command file stores car indices for the local process.
+  -- The network stream stores session IDs, so convert here for identical display.
+  local event={
+    seq=seq, op=({S=1,L=2,M=3,R=4,C=5,N=6})[t[2]] or 1,
+    mode=({T=1,S=2,Q=3})[t[3]] or 1,
+    lead=carSession(t[4]),chase=carSession(t[5]),light=tonumber(t[6]) or 0,
+    winner=carSession(t[7]),score=tonumber(t[8]) or 0,
+    maxScore=tonumber(t[9]) or 100,
+    published=tonumber(t[10]) or 0,
+    text=decodeHex(t[11]),
+    leadName=decodeHex(t[12]),chaseName=decodeHex(t[13]),
+    resultCode=tonumber(t[14]) or 0
+  }
+  applyEvent(event)
+
+end
+local function readLocalChat()
+  if not chatCommandFile then return end
+  local f=io.open(chatCommandFile,'rb')
+  if not f then return end
+  local raw=f:read('*a'); f:close()
+  if type(raw)~='string' or #raw>512 then return end
+  local t={}
+  for x in (raw:gsub('[\r\n]+$','') .. '|'):gmatch('(.-)|') do t[#t+1]=x end
+  if #t<4 then return end
+  local seq=tonumber(t[1])
+  if not seq or seq<=localChatSeq then return end
+  localChatSeq=seq
+  applyChat({seq=seq%1000000000,mode=tonumber(t[2]) or 1,
+             target=carSession(t[3]),text=decodeHex(t[4])},true)
+end
+function script.update(dt)
+  updateYellowSound(dt)
+  updateNetwork(dt)
+  if not chatRegistered then
+    chatRetry=chatRetry+math.max(0,tonumber(dt) or 0)
+    if chatRetry>=3 then chatRetry=0; registerChatNetwork() end
+  end
+  pollLocal=pollLocal+(dt or 0)
+  if pollLocal >= 0.08 then
+    pollLocal=0
+    pcall(readLocalCommand)
+    pcall(readLocalChat)
+  end
+end
