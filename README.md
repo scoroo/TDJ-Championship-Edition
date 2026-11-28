@@ -32,23 +32,7 @@ TDJ is an Assetto Corsa tournament-control toolkit with separate Content Manager
 
 ## Images | الصور
 
-All previews in this GitHub README are **design illustrations**, not in-game screenshots or live captures of v2.5.6.
-
-| Organizer design concept | Messages dock concept |
-|:--:|:--:|
-| ![Organizer layout](docs/images/organizer-layout-concept.svg) | ![Messenger window](docs/images/messages-panel-concept.svg) |
-
-**Driver HUD concept**
-
-![Driver HUD](docs/images/driver-hud-concept.svg)
-
-**Organizer preview illustration (concept)**
-
-![Actual earlier build](docs/images/organizer-preview.svg)
-
-**Quick Replay preview illustration (concept)**
-
-![Quick Replay screenshot](docs/images/quick-replay-preview.svg)
+The project archive contains six prepared screenshots and concept previews in `docs/images/`. These binary files are **not yet uploaded to GitHub**. After uploading, the full image gallery can be restored from the packaged README.
 
 ## Download and installation | التحميل والتثبيت
 
@@ -64,6 +48,16 @@ All previews in this GitHub README are **design illustrations**, not in-game scr
 3. On the organizer PC, enable Python apps **TDJRaceControl** and **TDJMessages** as well as the bundled CSP Lua apps.
 4. On competitor PCs, install **Driver only**, enable its CSP Lua app, and do not install the organizer package.
 5. Test a two-PC online session before the tournament. Network HUD synchronization and replay stability are **not fully verified**.
+
+## Upload status
+
+- [x] Repository is private
+- [x] README and core documentation uploaded
+- [ ] Source files under `src/` pending upload
+- [ ] Binary installers under `releases/` pending upload
+- [ ] Preview images under `docs/images/` pending upload
+
+The packaged project archive contains the complete directory structure. Do not treat this README as confirmation that installers are available from GitHub yet.
 
 ## Repository layout
 
