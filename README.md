@@ -1,10 +1,10 @@
 # TDJ Championship Edition  🏁
 
-**Tournament Edition — 2026 R01** | Organizer **v2.5.6** · Driver **v1.0**
+**Tournament Edition — 2026 R01** | Organizer **v2.5.10** · Driver **v1.2**
 
-![TDJ Championship — concept cover](docs/images/github-cover.jpg)
+![TDJ Championship concept cover](docs/images/github-cover.jpg)
 
-> **PRIVATE REPOSITORY.** The Organizer package is reserved for the tournament organizer. Do not distribute its source or installation package to competitors. This is a beta project, not a validated production release.
+> **PUBLIC REPOSITORY:** The owner has approved public distribution of Organizer and Driver packages. Only install Organizer on the tournament administrator PC. This is a beta project, not a validated production release.
 
 ## Overview | نبذة عن المشروع
 
@@ -32,42 +32,38 @@ TDJ is an Assetto Corsa tournament-control toolkit with separate Content Manager
 
 ## Images | الصور
 
-> **Note:** Design-concept illustrations and actual gameplay screenshots are labelled separately. Concept art is not a screenshot of v2.5.6.
+The following pictures are a mixture of **approved design concepts** and **actual earlier-build screenshots**. They are not all captures from Organizer v2.5.10.
 
-| Organizer layout — design concept | Messages / Chat — design concept |
-|:---:|:---:|
-| ![Organizer design concept](docs/images/organizer-layout-concept.jpg) | ![Messages dock design concept](docs/images/messages-panel-concept.png) |
+| Organizer design concept | Messages dock concept |
+|:--:|:--:|
+| ![Organizer layout](docs/images/organizer-layout-concept.jpg) | ![Messenger window](docs/images/messages-panel-concept.png) |
 
-**Driver HUD — design concept**
+**Driver HUD concept**
 
-![Driver HUD design concept](docs/images/driver-hud-concept.png)
+![Driver HUD](docs/images/driver-hud-concept.png)
 
-| Organizer panel — actual earlier build | Quick Replay — actual earlier build |
-|:---:|:---:|
-| ![Organizer actual earlier screenshot](docs/images/organizer-actual-earlier-build.jpg) | ![Quick Replay actual earlier screenshot](docs/images/quick-replay-actual-earlier-build.jpg) |
+**Actual in-game screen (earlier build)**
+
+![Actual earlier build](docs/images/organizer-actual-earlier-build.jpg)
+
+**Quick Replay (earlier build)**
+
+![Quick Replay screenshot](docs/images/quick-replay-actual-earlier-build.jpg)
 
 ## Download and installation | التحميل والتثبيت
 
-**Installer packages are uploaded** to [`releases/`](releases/), and project source files are available under [`src/`](src/):
+The current installer archives are under [`releases/`](releases/). **Keep this repository PUBLIC: Organizer is not for public distribution.**
 
 | Audience | File |
 | --- | --- |
-| Organizer only | [TDJ_Organizer_2026R01_v2.5.6_MESSAGES_SINGLE_HEADER_CM.zip](releases/TDJ_Organizer_2026R01_v2.5.6_MESSAGES_SINGLE_HEADER_CM.zip) |
-| Drivers | [TDJ_Driver_2026R01_v1.0_CHAT_HUD_CM.zip](releases/TDJ_Driver_2026R01_v1.0_CHAT_HUD_CM.zip) |
+| Organizer only | `TDJ_Organizer_2026R01_v2.5.10_SAFE_REPLAY_CLOSE_CM.zip` |
+| Drivers | `TDJ_Driver_2026R01_v1.2_DUAL_CHANNEL_CM.zip` |
 
 1. Close Assetto Corsa completely.
 2. Drag the appropriate ZIP file into **Content Manager** and install.
 3. On the organizer PC, enable Python apps **TDJRaceControl** and **TDJMessages** as well as the bundled CSP Lua apps.
 4. On competitor PCs, install **Driver only**, enable its CSP Lua app, and do not install the organizer package.
 5. Test a two-PC online session before the tournament. Network HUD synchronization and replay stability are **not fully verified**.
-
-## Upload status
-
-- [x] Repository is private
-- [x] README and documentation uploaded
-- [x] Source files under `src/` uploaded
-- [x] Installer archives under `releases/` uploaded
-- [x] Six preview images under `docs/images/` uploaded
 
 ## Repository layout
 
@@ -80,20 +76,23 @@ TDJ is an Assetto Corsa tournament-control toolkit with separate Content Manager
 
 ## Limitations and safety notes
 
-- This project uses **separate ZIP distribution**, not secure role-based authentication. Protect the organizer installer.
+- This project uses **separate ZIP distribution**, not secure role-based authentication. The organizer installer is public, so do not rely on distribution secrecy for access control.
 - Chat mentions such as `@driver` are **public chat text**, not private DMs. Targeted HUD display requires compatible CSP synchronization.
 - In-game replay / viewer and camera interaction remain **beta** and can differ by CSP version, car, and track.
 - Source, audio, logo assets, and third-party binaries may be subject to separate rights. No open-source license is provided by this archive.
-- Do not treat the SVG design previews as actual software screenshots.
+- Do not treat all the design-concept images as actual software screenshots.
 
 ## Changelog
 
 | Component | Version | Main change |
 | --- | --- | --- |
-| Organizer | **2.5.6** | Removed duplicated internal Messages logo/title; keeps native window title |
+| Organizer | **2.5.10** | Safer Quick Replay shutdown; prevents force-kill of a still-attached engine window (Windows live test pending) |
+| Organizer | 2.5.9 | Improved replay trimming / duration handling, timeline feedback |
+| Organizer | 2.5.8 | Extra CSP race-state fallback channel to handle server limitations |
+| Organizer | 2.5.6 | Removed duplicated internal Messages logo/title; keeps native window title |
 | Organizer | 2.5.5 | Messenger icon path + readable selected-result button labels |
 | Organizer | 2.5.2 | Independent Messages window and organizer layout integration |
-| Driver | **1.0** | Compatible Driver HUD for targeted messages |
+| Driver | **1.2** | Dual-channel fallback for race state/targeted HUD transport (real multiplayer testing needed) |
 
 ---
 

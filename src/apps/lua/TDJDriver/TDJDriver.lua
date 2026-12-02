@@ -56,8 +56,10 @@ local function applyEvent(event)
   state.mode=tonumber(event.mode) or 1
   state.lead=tonumber(event.lead) or -1
   state.chase=tonumber(event.chase) or -1
-  state.leadName=tostring(event.leadName or '')
-  state.chaseName=tostring(event.chaseName or '')
+  -- Network state packets omit long names to stay below the original AC server
+  -- packet cap. Organizer-local preview still contains the names directly.
+  if event.leadName~=nil then state.leadName=tostring(event.leadName) end
+  if event.chaseName~=nil then state.chaseName=tostring(event.chaseName) end
   applyLight(event.light)
   state.winner=tonumber(event.winner) or -1
   state.score=tonumber(event.score) or 0
@@ -147,12 +149,11 @@ local function registerNetwork()
   if networkReady or not onlineSession() then return end
   local ok,handle=pcall(function()
     return ac.OnlineEvent({
-      key=ac.StructItem.key('TDJChamp-2026-R01-V2'),
+      key=ac.StructItem.key('TDJChamp-2026-R01-V3'),
       seq=ac.StructItem.int32(),op=ac.StructItem.int32(),mode=ac.StructItem.int32(),
       lead=ac.StructItem.int32(),chase=ac.StructItem.int32(),light=ac.StructItem.int32(),
       winner=ac.StructItem.int32(),score=ac.StructItem.int32(),maxScore=ac.StructItem.int32(),
       published=ac.StructItem.int32(),text=ac.StructItem.string(96),
-      leadName=ac.StructItem.string(40),chaseName=ac.StructItem.string(40),
       resultCode=ac.StructItem.int32()
     },function(sender,event) applyEvent(event) end)
   end)
@@ -169,8 +170,106 @@ local function registerNetwork()
     end
   end
 end
+-- A second 84-byte event carries the full driver names; this is also replayed
+-- to late joiners independently of the championship-state event.
+local rosterRegistered=false
+local rosterSeq=-1
+local function registerRosterNetwork()
+  if rosterRegistered or not onlineSession() then return end
+  local ok,handle=pcall(function()
+    return ac.OnlineEvent({
+      key=ac.StructItem.key('TDJChampRoster-2026-R01-V1'),
+      seq=ac.StructItem.int32(),
+      leadName=ac.StructItem.string(40),chaseName=ac.StructItem.string(40)
+    },function(sender,event)
+      local seq=tonumber(event.seq) or -1
+      if seq<=rosterSeq then return end
+      rosterSeq=seq
+      state.leadName=tostring(event.leadName or '')
+      state.chaseName=tostring(event.chaseName or '')
+      state.online=true
+    end)
+  end)
+  if ok and type(handle)=='function' then
+    rosterRegistered=true
+    if ac.log then ac.log('TDJ Driver: roster event registration ready') end
+  elseif ac.log then
+    ac.log('TDJ Driver: roster event registration failed: '..tostring(handle))
+  end
+end
+-- TDJ v1.2: second transport over regular Assetto Corsa chat.
+-- CSP OnlineEvent remains first choice; this fallback is useful if a server
+-- drops large event packets or disables the optional network feature.
+-- Technical chat lines are consumed and hidden by modern CSP when supported.
+local chatFallbackAvailable=false
+local chatFallbackError=nil
+local fallbackAnnouncementSeq=-1
+local function fromHex(hex,maxBytes)
+  if type(hex)~='string' or #hex>maxBytes*2 or #hex%2~=0 then return '' end
+  if hex:find('[^0-9a-fA-F]') then return '' end
+  return (hex:gsub('..',function(pair)
+    return string.char(tonumber(pair,16) or 32)
+  end))
+end
+local function parseFallback(message)
+  if type(message)~='string' or message:sub(1,6)~='TDJC1|' then return false end
+  local tokens={}
+  for token in (message..'|'):gmatch('(.-)|') do
+    tokens[#tokens+1]=token
+  end
+  if #tokens<4 then return true end
+  local kind=tokens[2]
+  local seq=tonumber(tokens[3])
+  if not seq or seq<0 then return true end
+  if kind=='S' and #tokens>=10 then
+    local data={
+      seq=seq,op=tonumber(tokens[4]) or 1,
+      mode=tonumber(tokens[5]) or 1,
+      light=tonumber(tokens[6]) or 0,
+      score=tonumber(tokens[7]) or 0,
+      maxScore=tonumber(tokens[8]) or 100,
+      published=tonumber(tokens[9]) or 0,
+      resultCode=tonumber(tokens[10]) or 0
+    }
+    applyEvent(data)
+  elseif kind=='N' and #tokens>=5 and seq>rosterSeq then
+    rosterSeq=seq
+    state.leadName=fromHex(tokens[4],40)
+    state.chaseName=fromHex(tokens[5],40)
+    state.online=true
+  elseif kind=='A' and #tokens>=4 and seq>=fallbackAnnouncementSeq and seq>=state.seq then
+    fallbackAnnouncementSeq=seq
+    local text=fromHex(tokens[4],90)
+    if text~='' then
+      state.announcement=text
+      state.announceTime=os.clock()
+      state.messageCleared=false
+      state.online=true
+    end
+  end
+  return true
+end
+if type(ac.onChatMessage)=='function' then
+  local ok,err=pcall(function()
+    ac.onChatMessage(function(message,senderCarIndex,senderSessionID)
+      if parseFallback(message) then
+        -- Returning true hides the technical control line on supported CSP.
+        return true
+      end
+    end)
+  end)
+  chatFallbackAvailable=ok
+  if not ok then chatFallbackError=tostring(err) end
+else
+  chatFallbackError='ac.onChatMessage is missing from this CSP build'
+end
+if chatFallbackError and ac.log then
+  ac.log('TDJ Driver chat fallback unavailable: '..chatFallbackError)
+end
+
 -- Only register transport when online; local organizer HUD uses its own file bridge.
 registerNetwork()
+registerRosterNetwork()
 local function updateNetwork(dt)
   if networkReady or not onlineSession() then return end
   networkRetry=networkRetry+math.max(0,tonumber(dt) or 0)
@@ -203,9 +302,6 @@ local function headline()
   -- Recall is urgent: always override the result or older announcement.
   if state.light==7 then return 'RETURN TO START LINE  |  العودة إلى خط الانطلاق' end
   if state.light==5 then return 'STOP  |  توقف' end
-  if state.light==4 then return 'GO!  |  انطلق' end
-  if state.light==6 then return 'YELLOW — GET READY  |  استعد' end
-  if state.light>=1 and state.light<=3 then return 'START SEQUENCE  |  انتظر الأخضر' end
   if state.announcement~='' and state.announceTime>=state.resultTime then
     return state.announcement
   end
@@ -220,6 +316,11 @@ local function headline()
     if code=='FAIL' then return 'FAIL' end
     return code
   end
+  -- PUBLISH must be visible even if the last manual GO/YELLOW lamp is still lit.
+  -- STOP and RECALL remain emergency overrides above the results section.
+  if state.light==4 then return 'GO!  |  انطلق' end
+  if state.light==6 then return 'YELLOW — GET READY  |  استعد' end
+  if state.light>=1 and state.light<=3 then return 'START SEQUENCE  |  انتظر الأخضر' end
   if state.announcement~='' then return state.announcement end
   if state.messageCleared then return '' end
   if state.mode==3 then return 'QUALIFYING RUN  |  الجولة التأهيلية' end
@@ -409,9 +510,13 @@ end
 function script.update(dt)
   updateYellowSound(dt)
   updateNetwork(dt)
-  if not chatRegistered then
+  if not chatRegistered or not rosterRegistered then
     chatRetry=chatRetry+math.max(0,tonumber(dt) or 0)
-    if chatRetry>=3 then chatRetry=0; registerChatNetwork() end
+    if chatRetry>=3 then
+      chatRetry=0
+      if not chatRegistered then registerChatNetwork() end
+      if not rosterRegistered then registerRosterNetwork() end
+    end
   end
   pollLocal=pollLocal+(dt or 0)
   if pollLocal >= 0.08 then

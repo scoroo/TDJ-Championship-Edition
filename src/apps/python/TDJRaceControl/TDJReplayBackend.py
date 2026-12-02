@@ -30,6 +30,8 @@ _race_control_english = False  # Override translations only when embedded by TDJ
 _state = 'READY'
 _start_time = 0.0
 _save_time = 0.0
+_start_tick = 0.0  # monotonic marker, unaffected by Windows clock changes
+_save_tick = 0.0
 _count = 0
 _snapshot = {}
 _candidate_path = ''
@@ -504,6 +506,13 @@ def _update_record_light():
         _set_status(_tr('LIGHT'), _RED)
 
 
+def _marked_seconds():
+    # For matching replay frames, a monotonic stopwatch is safer than wall time.
+    if _start_tick > 0 and _save_tick >= _start_tick:
+        return max(0.0, _save_tick - _start_tick)
+    return max(0.0, _save_time - _start_time)
+
+
 def _write_marker(clip_path, byte_count, trimmed_path='', cut_info=None, error=''):
     """Keep both raw save and output provenance; wall-clock cuts are approximate."""
     try:
@@ -511,7 +520,8 @@ def _write_marker(clip_path, byte_count, trimmed_path='', cut_info=None, error='
                   'raw_clip': clip_path, 'bytes': int(byte_count),
                   'start_epoch': round(_start_time, 3),
                   'end_epoch': round(_save_time, 3),
-                  'marked_seconds': round(max(0.0, _save_time - _start_time), 3),
+                  'marked_seconds': round(_marked_seconds(), 3),
+                   'wall_clock_seconds': round(max(0.0, _save_time - _start_time), 3),
                   'format': 'CSP-replay-buffer', 'exact_trimmed': False,
                   'trimmed_to_marker_duration': bool(trimmed_path),
                   'trimmed_clip': trimmed_path, 'trim_error': error,
@@ -536,7 +546,7 @@ def _trim_verified_clip(path):
     Do not silently claim exact capture if the rolling buffer is too short,
     the replay layout differs, or the game was paused while marking.
     """
-    seconds = max(0.0, _save_time - _start_time)
+    seconds = _marked_seconds()
     module_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                'TDJ_ReplayCut.py')
     if not os.path.isfile(module_path):
@@ -603,7 +613,7 @@ def _keyboard_shortcut():
 
 
 def _begin():
-    global _state, _start_time, _active_prefix, _capture_segments
+    global _state, _start_time, _start_tick, _active_prefix, _capture_segments
     global _capture_problem, _capture_final_requested
     if _state != 'READY':
         return False
@@ -618,6 +628,7 @@ def _begin():
             _log('start_refused_no_save_helper')
             return False
     _active_prefix = _read_and_save_prefix()
+    _start_tick = time.monotonic()
     _start_time = time.time()
     _state = 'RECORDING'
     _capture_segments = []
@@ -631,11 +642,12 @@ def _begin():
     return True
 
 def _end(from_hotkey=False):
-    global _state, _save_time, _snapshot, _candidate_path, _candidate_size
+    global _state, _save_time, _save_tick, _snapshot, _candidate_path, _candidate_size
     global _candidate_at, _capture_final_sent_at, _capture_final_requested
     if _state != 'RECORDING':
         return False
     _snapshot = _scan()
+    _save_tick = time.monotonic()
     _save_time = time.time()
     _state = 'SAVING'
     _candidate_path = ''
@@ -650,7 +662,7 @@ def _end(from_hotkey=False):
     attempted = direct or _keyboard_shortcut()
     _set_status(_tr('REQUESTED') if attempted else _tr('MANUAL'), _AMBER)
     _log('single_save_requested', {'attempted':attempted, 'direct':direct,
-                'seconds':round(_save_time-_start_time,3),
+                'seconds':round(_marked_seconds(),3),
                 'candidate_folders':_clip_folders()})
     return attempted
 

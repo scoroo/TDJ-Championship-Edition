@@ -1,4 +1,4 @@
--- TDJ Championship Organizer transport v0.2 (manual driver names/results/recall)
+-- TDJ Championship Organizer transport v2.5.7 (split Kunos-compatible events)
 -- Online event, using the *existing* AC multiplayer connection. No separate server.
 -- This is not a Steam authentication system: organizer app is distributed privately.
 local root = os.getenv('LOCALAPPDATA')
@@ -35,6 +35,21 @@ local sendEvent = nil
 local eventOk = false
 local lastNetworkError = nil
 local networkRetry = 0
+-- The original Kunos server transports CSP online events through hidden chat packets.
+-- Each event must be <175 bytes and spaced by at least 200 ms.
+-- A separate roster packet preserves full UTF-8 name capacity instead of truncating it.
+local rosterEvent = nil
+local rosterReady = false
+local lastSentRoster = nil
+local netQueue = {}
+local netClock, nextNetSend = 0, 0
+local ackTimer = 0
+local function queueNet(channel, data, repeatForNew, label)
+  netQueue[#netQueue+1]={channel=channel, data=data, repeatForNew=repeatForNew,
+                         label=label, attempts=0}
+  -- Never queue unlimited outdated packets if server is rate limiting.
+  if #netQueue>30 then table.remove(netQueue,1) end
+end
 local function onlineSession()
   local ok,sim=pcall(ac.getSim)
   return ok and sim and sim.isOnlineRace==true
@@ -47,7 +62,7 @@ local function ensureTransport()
   end
   local ok,fn=pcall(function()
     return ac.OnlineEvent({
-      key = ac.StructItem.key('TDJChamp-2026-R01-V2'),
+      key = ac.StructItem.key('TDJChamp-2026-R01-V3'),
       seq = ac.StructItem.int32(),
       op = ac.StructItem.int32(),
       mode = ac.StructItem.int32(),
@@ -59,8 +74,6 @@ local function ensureTransport()
       maxScore = ac.StructItem.int32(),
       published = ac.StructItem.int32(),
       text = ac.StructItem.string(96),
-      leadName = ac.StructItem.string(40),
-      chaseName = ac.StructItem.string(40),
       resultCode = ac.StructItem.int32()
     }, function(sender, message) end)
   end)
@@ -79,7 +92,26 @@ local function ensureTransport()
     end
   end
 end
+local function ensureRosterEvent()
+  if rosterReady or not onlineSession() then return end
+  local ok,fn=pcall(function()
+    return ac.OnlineEvent({
+      key=ac.StructItem.key('TDJChampRoster-2026-R01-V1'),
+      seq=ac.StructItem.int32(),
+      leadName=ac.StructItem.string(40),
+      chaseName=ac.StructItem.string(40)
+    }, function(sender, event) end)
+  end)
+  if ok and type(fn)=='function' then
+    rosterEvent=fn
+    rosterReady=true
+    if ac.log then ac.log('TDJ Champ Bridge: roster event ready') end
+  elseif ac.log then
+    ac.log('TDJ Champ Bridge: roster event unavailable: '..tostring(fn))
+  end
+end
 ensureTransport()
+ensureRosterEvent()
 
 local function writeText(path, data)
   local f = io.open(path, 'wb')
@@ -140,18 +172,26 @@ local function process(raw)
     maxScore = tonumber(t[9]) or 100,
     published = tonumber(t[10]) or 0,
     text = hexDecode(t[11],96),
-    leadName = hexDecode(t[12],40),
-    chaseName = hexDecode(t[13],40),
     resultCode = tonumber(t[14]) or 0
   }
-  -- For all state/result signals, repeat latest event for new connections.
-  -- Announcements are transient and should not replay to new arrivals.
-  local ok, result = pcall(sendEvent, values, kind ~= 'M')
-  if ok and result ~= false then
-    status = 'SUBMITTED ' .. kind .. ' #' .. tostring(values.seq)
-  else
-    status = 'SEND FAILED: ' .. tostring(result)
+  -- 140-byte championship event, safely below the original-server 175-byte cap.
+  -- Announcements are transient; state/results repeat for new connections.
+  queueNet('state', values, kind ~= 'M', 'CHAMP '..kind)
+  local leadName=hexDecode(t[12],40)
+  local chaseName=hexDecode(t[13],40)
+  local rosterKey=leadName .. '\0' .. chaseName
+  if lastSentRoster~=rosterKey or kind=='S' then
+    ensureRosterEvent()
+    if rosterReady then
+      -- 84-byte roster event preserving full 40-byte names.
+      queueNet('roster', {seq=values.seq,leadName=leadName,chaseName=chaseName},
+               true, 'ROSTER')
+      lastSentRoster=rosterKey
+    else
+      status='ROSTER EVENT NOT READY'
+    end
   end
+  status = 'QUEUED '..kind..' #'..tostring(values.seq)
 end
 -- A separate small broadcast event for the optional detached chat window.
 -- Existing championship packets, camera helper and START sequence are untouched.
@@ -199,31 +239,66 @@ local function processChat(raw)
     return
   end
   local text=(mode==4) and '' or hexDecode(t[4],96)
-  local ok,result=pcall(chatEvent,{
-    seq=seq%1000000000,mode=mode,target=target,text=text
-  },false)
-  chatStatus=ok and result~=false and ('CHAT SUBMITTED #'..tostring(seq))
-               or ('CHAT SEND FAILED: '..tostring(result))
+  queueNet('chat',{seq=seq%1000000000,mode=mode,target=target,text=text},
+           false,'CHAT')
+  chatStatus='CHAT QUEUED #'..tostring(seq)
 end
-function script.update(dt)
-  if not chatReady and onlineSession() then ensureChatEvent() end
-  if not eventOk and onlineSession() then
-    networkRetry=networkRetry+math.max(0,tonumber(dt) or 0)
-    if networkRetry>=3 then
-      networkRetry=0
-      ensureTransport()
+local function pumpNetQueue()
+  if not onlineSession() or netClock<nextNetSend or #netQueue==0 then return end
+  local p=netQueue[1]
+  local fn=p.channel=='state' and sendEvent or
+           (p.channel=='roster' and rosterEvent or chatEvent)
+  if not fn then return end
+  local ok,result=pcall(fn,p.data,p.repeatForNew)
+  if ok and result~=false then
+    if p.channel=='chat' then
+      chatStatus='CHAT SUBMITTED #'..tostring(p.data.seq)
+    else
+      status=p.label..' SUBMITTED #'..tostring(p.data.seq)
+    end
+    table.remove(netQueue,1)
+    nextNetSend=netClock+0.32
+  else
+    p.attempts=p.attempts+1
+    nextNetSend=netClock+0.48
+    if p.attempts>=7 then
+      local failure='NETWORK SEND FAILED: '..p.label..' '..tostring(result)
+      if p.channel=='chat' then chatStatus=failure else status=failure end
+      if ac.log then ac.log('TDJ Champ Bridge: '..failure) end
+      table.remove(netQueue,1)
     end
   end
-  poll = poll + dt
-  if poll < 0.12 then return end
-  poll = 0
-  if not root then return end
-  local raw = readText(root .. 'champ_command.txt')
-  if raw then process(raw) end
-  local chatRaw=readText(root .. 'champ_chat_command.txt')
-  if chatRaw then processChat(chatRaw) end
-  if os.clock() % 2 < 0.13 then
-    writeText(root .. 'champ_ack.txt', status)
+end
+function script.update(dt)
+  dt=math.max(0,tonumber(dt) or 0)
+  netClock=netClock+dt
+  if onlineSession() then
+    if not chatReady then ensureChatEvent() end
+    if not rosterReady then ensureRosterEvent() end
+    if not eventOk then
+      networkRetry=networkRetry+dt
+      if networkRetry>=3 then
+        networkRetry=0
+        ensureTransport()
+      end
+    end
+  else
+    -- Never submit stale championship commands after joining a different session.
+    if #netQueue>0 then netQueue={} end
+  end
+  poll=poll+dt
+  if poll>=0.12 and root then
+    poll=0
+    local raw=readText(root..'champ_command.txt')
+    if raw then process(raw) end
+    local chatRaw=readText(root..'champ_chat_command.txt')
+    if chatRaw then processChat(chatRaw) end
+  end
+  pumpNetQueue()
+  ackTimer=ackTimer+dt
+  if root and ackTimer>=0.5 then
+    ackTimer=0
+    writeText(root..'champ_ack.txt',status)
   end
 end
 function script.windowInfo()

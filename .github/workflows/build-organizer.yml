@@ -1,0 +1,44 @@
+name: Build TDJ Organizer v2.5.10
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'tools/build_organizer.py'
+      - 'docs/UPDATES_v2.5.10.md'
+      - '.github/workflows/build-organizer.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Build Content Manager installer
+        run: python tools/build_organizer.py
+      - name: Publish package as downloadable workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TDJ-Organizer-v2.5.10
+          path: releases/TDJ_Organizer_2026R01_v2.5.10_SAFE_REPLAY_CLOSE_CM.zip
+          retention-days: 90
+      - name: Commit installer to releases folder
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add releases/TDJ_Organizer_2026R01_v2.5.10_SAFE_REPLAY_CLOSE_CM.zip SHA256SUMS.txt
+          if ! git diff --cached --quiet; then
+            git commit -m 'Publish TDJ Organizer v2.5.10 Content Manager package'
+            git push origin HEAD:main
+          else
+            echo 'Installer already up to date'
+          fi

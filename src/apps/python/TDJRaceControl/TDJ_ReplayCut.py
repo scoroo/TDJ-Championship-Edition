@@ -8,7 +8,7 @@ import os
 import struct
 import sys
 
-STATIC_RECORD = 220
+STATIC_RECORD = 220  # legacy v16 variant; some CSP clips use 4-byte frame timing records
 CAR_RECORD = 288
 MAX_SOURCE_SIZE = 125 * 1024 * 1024
 MAX_FRAMES = 300000
@@ -31,7 +31,12 @@ def _read_string_end(data, offset):
 
 
 def parse(data):
-    """Return verified boundaries, without interpreting car physics fields."""
+    """Validate a v16 replay; support both 4- and 220-byte time records.
+
+    The source .acreplay frame table is format-dependent. Refusing to infer a
+    220-byte stride for 4-byte CSP clips previously made their save/cut fail.
+    All car streams, metadata, timing and trailer must agree before editing.
+    """
     if len(data) < 200 or len(data) > MAX_SOURCE_SIZE:
         raise UnsupportedReplay('Unsupported file size')
     if _u32(data, 0) != 16:
@@ -48,47 +53,52 @@ def parse(data):
     if frames < 2 or frames > MAX_FRAMES or frames != alternate:
         raise UnsupportedReplay('Frame counts do not agree')
     static_start = count_off + 12
-    static_end = static_start + frames * STATIC_RECORD
-    if static_end >= len(data):
-        raise UnsupportedReplay('Truncated frame table')
-    # Verify game-time intervals in the original static frame stream.
-    for i in range(frames):
-        microseconds = _u32(data, static_start + i * STATIC_RECORD)
-        if not 1000 <= microseconds <= 1000000:
-            raise UnsupportedReplay('Unexpected frame timing')
-    off = static_end
-    records = []
-    for _ in range(cars):
-        meta_start = off
-        off = _read_string_end(data, off)  # vehicle model
-        off = _read_string_end(data, off)  # driver
-        off = _read_string_end(data, off)  # nation
-        off += 4                         # unknown
-        off = _read_string_end(data, off) # skin name
-        frame_count_at = off
-        if _u32(data, off) != frames:
-            raise UnsupportedReplay('Vehicle frame counts do not agree')
-        off += 4
-        wheels = _u32(data, off)
-        if not 0 <= wheels <= 8:
-            raise UnsupportedReplay('Invalid vehicle metadata')
-        off += 4
-        off += 16
-        stream_start = off
-        off += frames * CAR_RECORD
-        if off > len(data):
-            raise UnsupportedReplay('Truncated vehicle frame stream')
-        records.append({'meta_start':meta_start, 'count_at':frame_count_at,
-                        'stream_start':stream_start, 'stream_end':off})
-    trailer = data[off:]
-    # Conservative: never cut unknown extension/config payloads.
-    if len(trailer) != 12 or trailer != b'\0' * 12:
-        raise UnsupportedReplay('Unknown replay trailer; original kept')
-    return {'count_offset':count_off, 'frames':frames, 'cars':cars,
-            'static_start':static_start, 'static_end':static_end,
-            'car_records':records, 'trailer':trailer,
-            'total_seconds':sum(_u32(data, static_start + i*STATIC_RECORD)
-                                for i in range(frames)) / 1000000.0}
+    problems = []
+    for stride in (4, 220):
+        static_end = static_start + frames * stride
+        if static_end >= len(data):
+            continue
+        try:
+            duration_us = 0
+            for i in range(frames):
+                us = _u32(data, static_start + i * stride)
+                if not 1000 <= us <= 1000000:
+                    raise UnsupportedReplay('Unexpected frame timing')
+                duration_us += us
+            off = static_end
+            records = []
+            for _ in range(cars):
+                meta_start = off
+                off = _read_string_end(data, off)   # vehicle model
+                off = _read_string_end(data, off)   # driver
+                off = _read_string_end(data, off)   # nation
+                off += 4                           # unknown
+                off = _read_string_end(data, off)   # skin name
+                frame_count_at = off
+                if _u32(data, off) != frames:
+                    raise UnsupportedReplay('Vehicle frame counts do not agree')
+                off += 4
+                wheels = _u32(data, off)
+                if not 0 <= wheels <= 8:
+                    raise UnsupportedReplay('Invalid vehicle metadata')
+                off += 4 + 16
+                stream_start = off
+                off += frames * CAR_RECORD
+                if off > len(data):
+                    raise UnsupportedReplay('Truncated vehicle frame stream')
+                records.append({'meta_start': meta_start,
+                                'count_at': frame_count_at,
+                                'stream_start': stream_start, 'stream_end': off})
+            trailer = data[off:]
+            if len(trailer) != 12 or trailer != b'\0' * 12:
+                raise UnsupportedReplay('Unknown replay trailer; original kept')
+            return {'count_offset': count_off, 'frames': frames, 'cars': cars,
+                    'static_start': static_start, 'static_end': static_end,
+                    'static_stride': stride, 'car_records': records, 'trailer': trailer,
+                    'total_seconds': duration_us / 1000000.0}
+        except (UnsupportedReplay, ValueError) as exc:
+            problems.append('%d-byte frame layout: %s' % (stride, str(exc)))
+    raise UnsupportedReplay('Unsupported replay layout: ' + '; '.join(problems))
 
 
 def cut_bytes(data, from_frame):
@@ -97,7 +107,7 @@ def cut_bytes(data, from_frame):
     if from_frame < 0 or from_frame >= n-1:
         raise UnsupportedReplay('Empty or invalid cut range')
     new_n = n - from_frame
-    st = meta['static_start'] + from_frame*STATIC_RECORD
+    st = meta['static_start'] + from_frame*meta['static_stride']
     parts = [data[:meta['count_offset']], struct.pack('<II',new_n,new_n),
              data[meta['count_offset']+8:meta['static_start']],
              data[st:meta['static_end']]]
@@ -131,7 +141,7 @@ def start_for_duration(data, target_seconds):
     elapsed = 0
     n = meta['frames']
     for index in range(n - 1, 0, -1):
-        elapsed += _u32(data, meta['static_start']+index*STATIC_RECORD)
+        elapsed += _u32(data, meta['static_start']+index*meta['static_stride'])
         if elapsed >= need:
             return index
     return 0
@@ -143,10 +153,13 @@ def overlap_cut_frame(previous, later):
     if first['cars'] != second['cars'] or first['frames'] >= second['frames']:
         raise UnsupportedReplay('Samples have incompatible car count or length')
     n = first['frames']
+    if first['static_stride'] != second['static_stride']:
+        raise UnsupportedReplay('Replay frame timing formats differ')
+    stride = first['static_stride']
     start_a = first['static_start']
     start_b = second['static_start']
     if (previous[start_a:first['static_end']] !=
-            later[start_b:start_b+n*STATIC_RECORD]):
+            later[start_b:start_b+n*stride]):
         raise UnsupportedReplay('First replay is not a frame prefix of second')
     for ac, bc in zip(first['car_records'],second['car_records']):
         # One end-of-clip marker can change in the last frame of the first file.
@@ -192,7 +205,7 @@ def cut_span_bytes(data, start, end):
     new_n=end-start
     parts = [data[:m['count_offset']], struct.pack('<II', new_n, new_n),
              data[m['count_offset']+8:m['static_start']],
-             data[m['static_start']+start*STATIC_RECORD:m['static_start']+end*STATIC_RECORD]]
+             data[m['static_start']+start*m['static_stride']:m['static_start']+end*m['static_stride']]]
     for car in m['car_records']:
         parts.extend([data[car['meta_start']:car['count_at']],
                       struct.pack('<I', new_n),
@@ -239,17 +252,20 @@ def join_bytes(a, b):
     bst=b[bm['static_start']:bm['static_end']]
     # New clip starts somewhere inside previous clip, potentially at the
     # beginning during the initial under-filled rolling buffer.
-    needle=bst[:STATIC_RECORD*3]
+    if am['static_stride'] != bm['static_stride']:
+        raise UnsupportedReplay('Replay frame timing formats differ')
+    stride=am['static_stride']
+    needle=bst[:stride*3]
     start=0
     while True:
         off=ast.find(needle,start)
         if off<0:break
-        start=off+STATIC_RECORD
-        if off%STATIC_RECORD:continue
-        ai=off//STATIC_RECORD
+        start=off+stride
+        if off%stride:continue
+        ai=off//stride
         n=min(am['frames']-ai,bm['frames'])
         if n<3:continue
-        if (ast[ai*STATIC_RECORD:(ai+n)*STATIC_RECORD] == bst[:n*STATIC_RECORD]
+        if (ast[ai*stride:(ai+n)*stride] == bst[:n*stride]
                 and _match_cars(a,am,ai,b,bm,0,n)):
             if ai+n < am['frames']:
                 # b was wholly contained in a and did not extend the run.
@@ -261,7 +277,7 @@ def join_bytes(a, b):
             if count>MAX_FRAMES:raise UnsupportedReplay('Too many frames')
             parts=[a[:am['count_offset']],struct.pack('<II',count,count),
                    a[am['count_offset']+8:am['static_start']],
-                   ast[:ai*STATIC_RECORD],bst]
+                   ast[:ai*stride],bst]
             for ac,bc in zip(am['car_records'],bm['car_records']):
                 parts.extend([a[ac['meta_start']:ac['count_at']],struct.pack('<I',count),
                               a[ac['count_at']+4:ac['stream_start']],
@@ -287,13 +303,13 @@ def extract_marked_bytes(data, duration_seconds, tail_seconds=0.0):
     elapsed=0.0
     while end>2 and elapsed+1e-6<tail:
         end-=1
-        elapsed+=_u32(data,meta['static_start']+end*STATIC_RECORD)/1000000.0
+        elapsed+=_u32(data,meta['static_start']+end*meta['static_stride'])/1000000.0
     needed=duration
     start=end
     duration_found=0.0
     while start>0 and duration_found+1e-6<needed:
         start-=1
-        duration_found+=_u32(data,meta['static_start']+start*STATIC_RECORD)/1000000.0
+        duration_found+=_u32(data,meta['static_start']+start*meta['static_stride'])/1000000.0
     if duration_found + .20 < needed:
         raise UnsupportedReplay('Beginning of round missing from saved parts')
     return cut_span_bytes(data,start,end),{'start_frame':start,'end_frame':end,'frames':end-start,

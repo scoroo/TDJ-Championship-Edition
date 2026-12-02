@@ -158,10 +158,19 @@ def _refresh_buttons():
 
 def _set_target(m):
     def cb(*a):
-        global TARGET
+        global TARGET, CHAT, HUD
+        previous = TARGET
         TARGET = m
+        # Named driver mode is HUD-only by default: @name in game chat is public.
+        # When returning to PUBLIC/ALL, restore public chat default.
+        if m == 'DRIVER':
+            CHAT = False
+            HUD = True
+        elif previous == 'DRIVER':
+            CHAT = True
+            HUD = True
         _refresh_buttons()
-        _status('DRIVER chat is public @name, HUD targets only that driver' if m == 'DRIVER'
+        _status('DRIVER: HUD only by default; enable GAME CHAT for public @name' if m == 'DRIVER'
                 else ('PUBLIC: plain chat + all driver HUDs' if m == 'PUBLIC'
                       else 'ALL: @ALL DRIVERS prefix + all HUDs'))
     return cb

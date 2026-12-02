@@ -13,7 +13,7 @@ try:
 except ImportError:
     acsys = None
 
-VERSION = '2.5.5-CHAT-ICON-RESULT-CONTRAST'
+VERSION = '2.5.8-DUAL-CHANNEL-FALLBACK'
 _DEFAULT_MESSAGES = [
     'GET READY AT THE START LINE',
     'WAIT FOR MARSHAL SIGNAL',
@@ -84,6 +84,14 @@ _CH_AUTO = {'active': False, 'started': 0.0}
 _CH_SEQ = 0
 _CH_LAST_ACK = ''
 _CH_RESULT_LOG = None
+
+# Chat-fallback transport for original AC servers on which CSP OnlineEvent is
+# missing, filtered or unavailable. This is normal game chat (not a private DM).
+# Compatible TDJDriver v1.2 hides protocol lines using ac.onChatMessage().
+_CH_CHAT_QUEUE = []
+_CH_CHAT_NEXT = 0.0
+_CH_CHAT_ROSTER = None
+_CH_CHAT_ERRORS = 0
 
 
 def _folder():
@@ -1139,6 +1147,56 @@ def _ch_save_names():
         _log('save championship roster: ' + repr(exc))
 
 
+def _ch_chat_prepare(kind, message):
+    """Queue a short server-chat backup for core championship state.
+
+    Main CSP bridge is kept in place; drivers deduplicate via sequence IDs.
+    Keeping each packet short avoids message truncation and does not require
+    installing any extra server component.
+    """
+    global _CH_CHAT_ROSTER
+    seq = _CH_SEQ % 1000000000
+    op = {'S':1,'L':2,'M':3,'R':4,'C':5,'N':6}.get(kind, 1)
+    mode = {'T':1,'S':2,'Q':3}.get(_CH['mode'], 1)
+    state = 'TDJC1|S|%d|%d|%d|%d|%d|%d|%d|%d' % (
+        seq, op, mode, _CH['light'], _CH['score'], _CH['max'],
+        1 if _CH['show_result'] else 0,
+        _CH_RESULT_CODES.get(_CH['result'], 0))
+    _CH_CHAT_QUEUE.append(state)
+    lead = _ch_display_name('lead') if _CH['leadName'] or _CH['lead'] >= 0 else ''
+    chase = _ch_display_name('chase') if _CH['chaseName'] or _CH['chase'] >= 0 else ''
+    names = (_ch_hex(lead, 40), _ch_hex(chase, 40))
+    if names != _CH_CHAT_ROSTER or kind in ('S', 'N'):
+        _CH_CHAT_ROSTER = names
+        # At most 190 ASCII characters: under AC chat text length limits.
+        _CH_CHAT_QUEUE.append('TDJC1|N|%d|%s|%s' % (seq, names[0], names[1]))
+    if kind == 'M' and message:
+        _CH_CHAT_QUEUE.append('TDJC1|A|%d|%s' % (seq, _ch_hex(message, 90)))
+    # Never replay a large backlog if an offline client joins later.
+    del _CH_CHAT_QUEUE[:-15]
+
+
+def _ch_chat_pump():
+    """Send no faster than every 350 ms, to match vanilla server limits."""
+    global _CH_CHAT_NEXT, _CH_CHAT_ERRORS
+    if not _CH_CHAT_QUEUE or time.monotonic() < _CH_CHAT_NEXT:
+        return
+    packet = _CH_CHAT_QUEUE.pop(0)
+    _CH_CHAT_NEXT = time.monotonic() + 0.36
+    try:
+        result = ac.sendChatMessage(packet)
+        if result == -1 or result is False:
+            _CH_CHAT_ERRORS += 1
+            if _CH_CHAT_ERRORS <= 3:
+                _log('TDJ chat fallback unavailable; open an online session')
+        else:
+            _CH_CHAT_ERRORS = 0
+    except Exception as exc:
+        _CH_CHAT_ERRORS += 1
+        if _CH_CHAT_ERRORS <= 3:
+            _log('TDJ chat fallback error: ' + repr(exc))
+
+
 def _ch_write(kind, message=''):
     """Atomic local command. Names are sent separately from the car slot IDs."""
     global _CH_SEQ
@@ -1165,6 +1223,7 @@ def _ch_write(kind, message=''):
                 os.remove(path)
             os.rename(temp, path)
         _ch_refresh()
+        _ch_chat_prepare(kind, message)
         return True
     except Exception as exc:
         _log('champ write: ' + repr(exc))
@@ -1994,6 +2053,7 @@ def _window_mouse_stream():
 def acUpdate(deltaT):
     global _LAST_UI, _LAST_REFRESH
     _ch_auto_tick(time.monotonic())
+    _ch_chat_pump()
     _release_orbit_hotkey()
     _window_mouse_stream()
     now = time.time()
