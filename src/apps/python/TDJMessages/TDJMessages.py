@@ -99,7 +99,7 @@ def _save_messages():
 
 def _label(name, text, x, y, w, size=11, color=WHITE):
     h = ac.addLabel(APP, text)
-    ac.setPosition(h, x, y); ac.setSize(h, w, 22); ac.setFontSize(h, size)
+    _pos(h, x, y); _size(h, w, 22); ac.setFontSize(h, size)
     ac.setFontColor(h, color[0], color[1], color[2], 1)
     L[name] = h
     return h
@@ -107,10 +107,15 @@ def _label(name, text, x, y, w, size=11, color=WHITE):
 
 def _button(name, text, x, y, w, h, cb, color=PANEL, size=11):
     b = ac.addButton(APP, text)
-    ac.setPosition(b, x, y); ac.setSize(b, w, h); ac.setFontSize(b, size)
+    _pos(b, x, y); _size(b, w, h); ac.setFontSize(b, size)
     ac.setBackgroundColor(b, color[0], color[1], color[2])
     try: ac.setBackgroundOpacity(b, .95)
     except Exception: pass
+    if not name.startswith('listrow') and not getattr(cb,'picker',False):
+        original=cb
+        def cb(*args):
+            if _pick_open: _pick_close()
+            return original(*args)
     CB.append(cb)
     ac.addOnClickedListener(b, cb)
     B[name] = b
@@ -119,7 +124,7 @@ def _button(name, text, x, y, w, h, cb, color=PANEL, size=11):
 
 def _input(name, x, y, w, text=''):
     t = ac.addTextInput(APP, '')
-    ac.setPosition(t, x, y); ac.setSize(t, w, 29); ac.setFontSize(t, 12)
+    _pos(t, x, y); _size(t, w, 29); ac.setFontSize(t, 12)
     ac.setText(t, text)
     T[name] = t
     return t
@@ -150,7 +155,7 @@ def _refresh_buttons():
         text = MESSAGES[i]
         text = text[:17] + '...' if len(text) > 20 else text
         _txt(B.get('msg%d' % i), '%d  %s' % (i + 1, text))
-    _txt(L.get('target'), 'SELECTED: ' + (SELECTED[1] or 'NONE')[:32])
+    _txt(L.get('target'), 'LIST ▼  ' + (SELECTED[1] or 'NONE')[:32])
     for i in range(10):
         try: ac.setBackgroundColor(B['edit%d' % i], *(YELLOW if i == EDITING else PANEL))
         except Exception: pass
@@ -159,6 +164,8 @@ def _refresh_buttons():
 def _set_target(m):
     def cb(*a):
         global TARGET, CHAT, HUD
+        global _pinned
+        if m != "DRIVER": _pinned=None
         previous = TARGET
         TARGET = m
         # Named driver mode is HUD-only by default: @name in game chat is public.
@@ -187,6 +194,10 @@ def _toggle_channel(c):
 
 def _read_selected():
     global SELECTED
+    if _pinned is not None:
+        SELECTED=_pinned if _pinned in _drivers() else (-1,'Disconnected - select again')
+        _txt(L.get('target'),'LIST ▼  '+SELECTED[1][:32])
+        return
     path = os.path.join(_folder(), 'chat_selected.json')
     try:
         with open(path, 'r', encoding='utf-8') as f: data = json.load(f)
@@ -197,7 +208,7 @@ def _read_selected():
             SELECTED = (-1, name)
     except (IOError, OSError, TypeError, ValueError):
         SELECTED = (-1, '')
-    _txt(L.get('target'), 'SELECTED: ' + (SELECTED[1] or 'NONE')[:32])
+    _txt(L.get('target'), 'LIST ▼  ' + (SELECTED[1] or 'NONE')[:32])
 
 
 def _append_log(s):
@@ -308,12 +319,12 @@ def _clear_log(*a):
 
 
 def _close(*a):
-    try: ac.setVisible(APP, 0)
+    try: _vis(APP, 0)
     except Exception: pass
 
 
 def _show_hide(seq, state):
-    try: ac.setVisible(APP, int(bool(state)))
+    try: _vis(APP, int(bool(state)))
     except Exception: pass
 
 
@@ -321,7 +332,7 @@ def acMain(ac_version):
     global APP, LAST_COMMAND
     _reload_messages()
     APP = ac.newApp('TDJ Messages')
-    ac.setSize(APP, W, H)
+    _size(APP, W, H)
     try:
         ac.setTitle(APP, 'TDJ MESSAGES / CHAT')
         ac.setBackgroundColor(APP, DARK[0], DARK[1], DARK[2])
@@ -335,7 +346,7 @@ def acMain(ac_version):
     for i, mode in enumerate(('PUBLIC', 'DRIVER', 'ALL')):
         _button('target_' + mode, mode, 15 + i*129, 44, 122, 30,
                 _set_target(mode), BLUE if not i else PANEL, 11)
-    _label('target', 'SELECTED: NONE', 16, 77, 373, 11, YELLOW)
+    L['target']=_button('target','LIST ▼',16,76,380,24,_pick('',101),BLUE)
     _label('note', 'DRIVER in game chat = public @name, not private DM', 16, 101, 382, 9, MUTED)
     _button('chat', 'GAME CHAT: ON', 16, 123, 184, 29, _toggle_channel('CHAT'), GREEN, 11)
     _button('hud', 'DRIVER HUD: ON', 213, 123, 184, 29, _toggle_channel('HUD'), GREEN, 11)
@@ -387,3 +398,136 @@ def acUpdate(deltaT):
 
 def acShutdown():
     return
+
+
+_xy={}
+_wh={}
+_hidden=set()
+_mask=set()
+_anchor=None
+
+def _pos(b,x,y):
+    _xy[b]=(x,y)
+    return ac.setPosition(b,x,y)
+
+def _size(b,w,h):
+    _wh[b]=(w,h)
+    return ac.setSize(b,w,h)
+
+def _vis(b,v):
+    if v: _hidden.discard(b)
+    else: _hidden.add(b)
+    return ac.setVisible(b,0 if b in _mask else v)
+
+def _cover(left,top,bottom):
+    global _mask
+    covered=set()
+    for b,(x,y) in _xy.items():
+        if b in _pick_controls or b==APP: continue
+        w,h=_wh.get(b,(0,0))
+        if x<left+374 and x+w>left and y<bottom and y+h>top:
+            covered.add(b)
+    for b in _mask-covered:
+        ac.setVisible(b,int(b not in _hidden))
+    for b in covered-_mask:
+        ac.setVisible(b,0)
+    _mask=covered
+
+_pick_controls=[]
+_pick_open=False
+_pick_rows=[]
+_pick_page=0
+_pick_role=''
+_pick_y=0
+_pick_count=10
+
+def _pick_close(*a):
+    global _pick_open
+    _pick_open=False
+    for b in _pick_controls: ac.setVisible(b,0)
+    _cover(0,-2,-1)
+
+def _pick_action(i):
+    def click(*a):
+        if not _pick_open: return
+        if i==12: return _pick_close()
+        if i>=10: return _pick_draw(_pick_page+(-1 if i==10 else 1))
+        if i>=len(_pick_rows): return
+        item=_pick_rows[i]
+        if item not in _drivers():
+            _pick_draw(_pick_page)
+            ac.setText(_pick_controls[12],'CHANGED | CLOSE')
+            return
+        _pick_close()
+        _pick_accept(item)
+    return click
+
+def _pick_draw(page):
+    global _pick_page,_pick_rows
+    roster=_drivers()
+    n=_pick_count
+    pages=max(1,(len(roster)+n-1)//n)
+    _pick_page=max(0,min(pages-1,page))
+    _pick_rows=roster[n*_pick_page:n*(_pick_page+1)]
+    left={200:65,234:65,166:25,182:35,243:35,78:185,101:16,76:14}.get(_pick_y,16)
+    _cover(left,_pick_y,_pick_y+27*(max(1,len(_pick_rows))+1))
+    for i,b in enumerate(_pick_controls):
+        ac.setBackgroundOpacity(b,1)
+        ac.setFontSize(b,13 if i<10 else 10)
+        ac.setSize(b,374 if i<10 else (252 if i==10 and pages==1 else (126 if i<12 else 122)),27)
+        if i==11 and pages==1:
+            ac.setVisible(b,0)
+            continue
+        if i<10:
+            show=i<max(1,len(_pick_rows))
+            ac.setVisible(b,int(show))
+            if not show: continue
+            label='No drivers connected'
+            if _pick_rows:
+                idx,name=_pick_rows[i]
+                label='#%d   %s'%(idx,name[:40])
+            ac.setPosition(b,left,_pick_y+27*i)
+        else:
+            ac.setVisible(b,1)
+            ac.setPosition(b,left+126*(i-10),_pick_y+27*max(1,len(_pick_rows)))
+            label=['REFRESH  (%d)'%len(roster) if pages==1 else '< PREV','NEXT >','%d/%d   CLOSE'%(_pick_page+1,pages)][i-10]
+        ac.setText(b,label)
+
+def _pick(role,y,n=10):
+    def click(*a):
+        global _pick_role,_pick_open,_pick_y,_pick_count
+        global _anchor
+        if _pick_open:
+            _pick_close()
+            if _anchor==y: return
+        _anchor=y
+        _pick_role,_pick_y,_pick_count=role,y,n
+        while len(_pick_controls)<13:
+            i=len(_pick_controls)
+            b=_button('listrow'+str(i),'',16,y,374 if i<10 else 122,25,_pick_action(i),BLUE)
+            _pick_controls.append(b)
+        
+        _pick_open=True
+        _pick_draw(0)
+    click.picker=True
+    return click
+
+_pinned=None
+def _pick_show(flag):
+    for controls in (B,T,L):
+        for b in controls.values():
+            if b not in _pick_controls: ac.setVisible(b,flag)
+def _drivers():
+    rows=[]
+    for i in range(min(128,ac.getCarsCount())):
+        try:
+            if ac.isConnected(i):
+                name=_clean(ac.getDriverName(i),48)
+                if name: rows.append((i,name))
+        except Exception: pass
+    return rows
+def _pick_accept(item):
+    global _pinned
+    _pinned=item
+    _read_selected()
+    _set_target('DRIVER')()

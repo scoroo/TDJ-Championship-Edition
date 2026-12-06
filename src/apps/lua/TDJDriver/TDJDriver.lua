@@ -323,6 +323,7 @@ local function headline()
   if state.light>=1 and state.light<=3 then return 'START SEQUENCE  |  انتظر الأخضر' end
   if state.announcement~='' then return state.announcement end
   if state.messageCleared then return '' end
+  if state.mode==4 then return 'PRACTICE RUN  |  جولة تجريبية' end
   if state.mode==3 then return 'QUALIFYING RUN  |  الجولة التأهيلية' end
   if state.mode==2 then return 'SOLO RUN  |  الجولة الفردية' end
   return 'DRIVERS TO START LINE  |  توجه إلى خط الانطلاق'
@@ -393,9 +394,9 @@ function script.windowMain(dt)
   ui.drawRectFilled(vec2(365,11),vec2(595,48),rgbm(0,0,0,0.97),19)
   local chasemode=state.mode==1
   local left=chasemode and driverName('chase') or driverName('lead')
-  local right=chasemode and driverName('lead') or (state.mode==3 and 'QUALIFYING' or 'SOLO RUN')
+  local right=chasemode and driverName('lead') or (state.mode==3 and 'QUALIFYING' or state.mode==4 and 'جولة تجريبية' or 'SOLO RUN')
   paintText(chasemode and 'CHASE' or 'DRIVER',25,146,12,rgbm(0,0,0,1),true,240)
-  paintText(chasemode and 'LEAD' or (state.mode==3 and 'QUALIFYING' or 'SOLO'),25,813,12,rgbm(0,0,0,1),true,240)
+  paintText(chasemode and 'LEAD' or (state.mode==3 and 'QUALIFYING' or state.mode==4 and 'PRACTICE RUN' or 'SOLO'),25,813,12,rgbm(0,0,0,1),true,240)
   -- DWrite visually renders lower than its Y anchor. Use Y=41 to center
   -- both driver names within their 46..77 dark strips (not beneath them).
   paintText(left,25,146,41,rgbm(1,.97,.15,1),true,215)
@@ -480,7 +481,7 @@ local function readLocalCommand()
   -- The network stream stores session IDs, so convert here for identical display.
   local event={
     seq=seq, op=({S=1,L=2,M=3,R=4,C=5,N=6})[t[2]] or 1,
-    mode=({T=1,S=2,Q=3})[t[3]] or 1,
+    mode=t[15]=='P' and 4 or ({T=1,S=2,Q=3,P=4})[t[3]] or 1,
     lead=carSession(t[4]),chase=carSession(t[5]),light=tonumber(t[6]) or 0,
     winner=carSession(t[7]),score=tonumber(t[8]) or 0,
     maxScore=tonumber(t[9]) or 100,

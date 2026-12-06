@@ -13,7 +13,7 @@ try:
 except ImportError:
     acsys = None
 
-VERSION = '2.5.8-DUAL-CHANNEL-FALLBACK'
+VERSION = '2.5.18-LIGHTS'
 _DEFAULT_MESSAGES = [
     'GET READY AT THE START LINE',
     'WAIT FOR MARSHAL SIGNAL',
@@ -213,8 +213,8 @@ def _set_text(handle, value):
 
 def _label(name, text, x, y, w, h=20, size=12, color=_TEXT, group='main'):
     ctrl = ac.addLabel(_APP, text)
-    ac.setPosition(ctrl, x, y)
-    ac.setSize(ctrl, w, h)
+    _pos(ctrl, x, y)
+    _size(ctrl, w, h)
     ac.setFontSize(ctrl, size)
     ac.setFontColor(ctrl, color[0], color[1], color[2], 1)
     _L[name] = ctrl
@@ -225,14 +225,19 @@ def _label(name, text, x, y, w, h=20, size=12, color=_TEXT, group='main'):
 
 def _button(name, text, x, y, w, h, callback, color=_PANEL, group='main', size=11):
     ctrl = ac.addButton(_APP, text)
-    ac.setPosition(ctrl, x, y)
-    ac.setSize(ctrl, w, h)
+    _pos(ctrl, x, y)
+    _size(ctrl, w, h)
     ac.setFontSize(ctrl, size)
     ac.setBackgroundColor(ctrl, color[0], color[1], color[2])
     try:
         ac.setBackgroundOpacity(ctrl, .96)
     except Exception:
         pass
+    if not name.startswith('listrow') and not getattr(callback,'picker',False):
+        original=callback
+        def callback(*args):
+            if _pick_open: _pick_close()
+            return original(*args)
     _CBS.append(callback)
     ac.addOnClickedListener(ctrl, callback)
     _B[name] = ctrl
@@ -243,8 +248,8 @@ def _button(name, text, x, y, w, h, callback, color=_PANEL, group='main', size=1
 
 def _input(name, value, x, y, w, h=31):
     ctrl = ac.addTextInput(_APP, '')
-    ac.setPosition(ctrl, x, y)
-    ac.setSize(ctrl, w, h)
+    _pos(ctrl, x, y)
+    _size(ctrl, w, h)
     ac.setFontSize(ctrl, 12)
     _set_text(ctrl, value)
     _T[name] = ctrl
@@ -254,8 +259,8 @@ def _input(name, value, x, y, w, h=31):
 
 def _chat_input():
     ctrl = ac.addTextInput(_APP, '')
-    ac.setPosition(ctrl, 460, 324)
-    ac.setSize(ctrl, 241, 31)
+    _pos(ctrl, 460, 324)
+    _size(ctrl, 241, 31)
     ac.setFontSize(ctrl, 12)
     _T['chat_custom'] = ctrl
     _PAGES['messages'].append(ctrl)
@@ -265,7 +270,7 @@ def _chat_input():
 def _visible(controls, flag):
     for control in controls:
         try:
-            ac.setVisible(control, int(bool(flag)))
+            _vis(control, int(bool(flag)))
         except Exception:
             pass
 
@@ -323,8 +328,8 @@ def _refresh_drivers(*args):
 def _update_driver():
     _share_chat_driver()
     name = _SELECTED[1] if _SELECTED else '(NO CONNECTED DRIVER)'
-    _set_text(_L.get('driver'), name[:27] + ('...' if len(name) > 27 else ''))
-    _set_text(_L.get('dash_selected'), 'SELECTED: ' + name[:33])
+    _set_text(_L.get('driver'), 'LIST ▼  ' + name[:16])
+    _set_text(_L.get('dash_selected'), 'LIST ▼  ' + name[:33])
     if _CHAT_MODE == 'PUBLIC':
         recipient = 'GENERAL CHAT (NO @)'
     elif _CHAT_MODE == 'ALL':
@@ -1157,14 +1162,18 @@ def _ch_chat_prepare(kind, message):
     global _CH_CHAT_ROSTER
     seq = _CH_SEQ % 1000000000
     op = {'S':1,'L':2,'M':3,'R':4,'C':5,'N':6}.get(kind, 1)
-    mode = {'T':1,'S':2,'Q':3}.get(_CH['mode'], 1)
+    mode = {'T':1,'S':2,'Q':3,'P':2}.get(_CH['mode'], 1)
     state = 'TDJC1|S|%d|%d|%d|%d|%d|%d|%d|%d' % (
         seq, op, mode, _CH['light'], _CH['score'], _CH['max'],
         1 if _CH['show_result'] else 0,
         _CH_RESULT_CODES.get(_CH['result'], 0))
+    # Remove obsolete unsent lamp updates, including GO after cancellation.
+    _CH_CHAT_QUEUE[:] = [p for p in _CH_CHAT_QUEUE if not
+        (p.startswith('TDJC1|S|') and p.split('|')[3]=='2'
+         and p.split('|')[5]!=str(_CH['light']))]
     _CH_CHAT_QUEUE.append(state)
-    lead = _ch_display_name('lead') if _CH['leadName'] or _CH['lead'] >= 0 else ''
-    chase = _ch_display_name('chase') if _CH['chaseName'] or _CH['chase'] >= 0 else ''
+    lead = _wire_lead()
+    chase = _ch_display_name('chase') if _CH['mode']!='P' and (_CH['chaseName'] or _CH['chase'] >= 0) else ''
     names = (_ch_hex(lead, 40), _ch_hex(chase, 40))
     if names != _CH_CHAT_ROSTER or kind in ('S', 'N'):
         _CH_CHAT_ROSTER = names
@@ -1203,13 +1212,17 @@ def _ch_write(kind, message=''):
     _CH_SEQ = max(_CH_SEQ + 1, int(time.time() * 1000))
     if kind == 'R' and _CH['show_result']:
         message = _CH['result']
+    training = _CH['mode']=='P'
+    if training and kind=='N':
+        kind, message='M','PRACTICE RUN  |  جولة تجريبية'
     data = _ch_hex(message, 96)
-    lead_name = _ch_hex(_ch_display_name('lead') if _CH['leadName'] or _CH['lead'] >= 0 else '', 40)
-    chase_name = _ch_hex(_ch_display_name('chase') if _CH['chaseName'] or _CH['chase'] >= 0 else '', 40)
-    values = (_CH_SEQ, kind, _CH['mode'], _CH['lead'], _CH['chase'],
+    lead_name = _ch_hex(_wire_lead(), 40)
+    chase_name = _ch_hex(_ch_display_name('chase') if _CH['mode']!='P' and (_CH['chaseName'] or _CH['chase'] >= 0) else '', 40)
+    values = (_CH_SEQ, kind, 'S' if training else _CH['mode'], _CH['lead'], -1 if training else _CH['chase'],
               _CH['light'], _CH['winner'], _CH['score'], _CH['max'],
               1 if _CH['show_result'] else 0, data, lead_name, chase_name,
               _CH_RESULT_CODES.get(_CH['result'], 0))
+    if training: values += ('P',)
     raw = '|'.join(str(x) for x in values) + '\n'
     path = os.path.join(_folder(), 'champ_command.txt')
     try:
@@ -1274,12 +1287,13 @@ def _ch_clear_result():
     _CH['show_result'] = False
 
 
-def _ch_assign(which):
+def _ch_assign(which, expected=None):
     def handler(*args):
         _refresh_drivers()
         if not _SELECTED:
             _status('No connected driver. Type the name and press APPLY.', _YELLOW)
             return
+        if expected is not None and expected != _SELECTED: return
         _CH[which] = _SELECTED[0]
         _CH[which + 'Name'] = _SELECTED[1]
         other = 'chase' if which == 'lead' else 'lead'
@@ -1336,36 +1350,43 @@ def _ch_mode(mode):
 
 
 def _ch_auto_tick(now):
-    """Video-verified original START: 3 progressive red lamps, then fourth green."""
-    if not _CH_AUTO['active']:
+    if not _CH_AUTO['active'] or now < _CH_AUTO['due']:
         return
-    elapsed = max(0.0, now - _CH_AUTO['started'])
-    # Actual recorded light transitions: 8.533, 9.533, 10.533, 11.550, 13.533 s.
-    # Relative intervals: +1.0, +1.0, +1.0, then GO for ~2.0 seconds.
-    if elapsed < 1.0:
-        stage = 1
-    elif elapsed < 2.0:
-        stage = 2
-    elif elapsed < 3.0:
-        stage = 3
-    elif elapsed < 5.0:
-        stage = 4
+    stage = _CH['light']
+    if stage == 1 and now < _CH_AUTO['started'] + 1.0:
+        _CH_AUTO['due'] = _CH_AUTO['started'] + 1.0
+    elif stage in (1,2,3):
+        stage += 1
+        if stage == 4:
+            _CH_AUTO['green_at'] = now
+            _CH_AUTO['repeats'] = 0
+        _CH_AUTO['due'] = now + (0.65 if stage==4 else 1.0)
+    elif stage == 4:
+        end = _CH_AUTO['green_at'] + 3.0
+        if now >= end:
+            stage = 0
+            _CH_AUTO['active'] = False
+        else:
+            _CH_AUTO['repeats'] += 1
+            _CH_AUTO['due'] = min(end,now+0.65) if _CH_AUTO['repeats'] < 2 else end
     else:
-        stage = 0
-    if stage != _CH['light']:
-        _CH['light'] = stage
-        _ch_write('L')
-    if elapsed >= 5.0:
         _CH_AUTO['active'] = False
+        return
+    _CH['light'] = stage
+    if not _ch_write('L'):
+        _CH_AUTO['active'] = False
+        _status('LIGHT WRITE FAILED - check drivers before restarting', _RED)
 
 
 def _ch_start_sequence(*args):
-    # Start only after an explicit organizer START click, never by replay/idle.
-    _CH_AUTO['active'] = True
+    if _CH_AUTO['active']:
+        return
     _CH_AUTO['started'] = time.monotonic()
+    _CH_AUTO['due'] = _CH_AUTO['started'] + 0.45
     _CH['light'] = 1
-    _ch_write('L')
-    _status('START: RED 1 > RED 2 > RED 3 > GREEN 4 > OFF', _GREEN)
+    _CH_AUTO['active'] = bool(_ch_write('L'))
+    if _CH_AUTO['active']:
+        _status('START: RED 1 > RED 2 > RED 3 > GREEN (3s) > OFF', _GREEN)
 
 
 def _ch_light(stage):
@@ -1419,8 +1440,8 @@ def _ch_commit_score_fields():
     SET SCORE first. Invalid input never results in publishing stale zero.
     """
     try:
-        maxvalue = int(ac.getText(_T['ch_max_input']).strip())
-        scorevalue = int(ac.getText(_T['ch_score_input']).strip())
+        maxvalue = int(ac.getText(_T['dash_max' if _MODE=='dashboard' else 'ch_max_input']).strip())
+        scorevalue = int(ac.getText(_T['dash_score' if _MODE=='dashboard' else 'ch_score_input']).strip())
         if not 1 <= maxvalue <= 9999:
             raise ValueError('Max score must be 1..9999')
         if not 0 <= scorevalue <= maxvalue:
@@ -1430,12 +1451,18 @@ def _ch_commit_score_fields():
         return False
     _CH['max'] = maxvalue
     _CH['score'] = scorevalue
+    for key in ('max','score'):
+        other = 'ch_'+key+'_input' if _MODE=='dashboard' else 'dash_'+key
+        _set_text(_T.get(other),str(_CH[key]))
     _ch_refresh()
     return True
 
 
 def _ch_set_result(outcome):
     def handler(*args):
+        if _CH['mode']=='P':
+            _status('PRACTICE - Results disabled', _YELLOW)
+            return
         if outcome == 'SCORE' and not _ch_commit_score_fields():
             return
         _CH['result'] = outcome
@@ -1452,6 +1479,9 @@ def _ch_set_result(outcome):
 
 
 def _ch_publish(*args):
+    if _CH['mode']=='P':
+        _status('PRACTICE - Results disabled', _YELLOW)
+        return
     if _CH['mode'] == 'Q' and _CH['result'] in ('', 'SCORE'):
         if not _ch_commit_score_fields():
             return
@@ -1467,8 +1497,19 @@ def _ch_publish(*args):
     _CH['show_result'] = True
     if _ch_write('R'):
         _ch_log(_CH['result'] + ' PUBLISHED')
-        _status('RESULT SENT: ' + _CH['result'], _GREEN)
+        if _CH['result']=='SCORE':
+            detail='SCORE QUEUED: %d / %d' % (_CH['score'],_CH['max'])
+            if _CH['light'] in (5,7):
+                _status(detail+' | RED/RECALL hides score until RESET', _YELLOW)
+            else:
+                _status(detail,_GREEN)
+        else:
+            _status('RESULT QUEUED: '+_CH['result'],_GREEN)
         _ch_refresh()
+    else:
+        _CH['show_result']=False
+        _ch_refresh()
+        _status('Publish failed. Check command file and retry.',_RED)
 
 
 def _ch_hide_result(*args):
@@ -1546,10 +1587,16 @@ def _ch_highlight_selected_result():
 
 
 def _ch_refresh():
-    _set_text(_L.get('ch_pick'), 'SELECTED: ' + (_SELECTED[1][:18] if _SELECTED else 'NONE'))
+    label='PUBLISH'
+    if _CH['mode']=='P': label='PRACTICE - NO SCORE'
+    elif _CH['mode']=='Q' and _CH['result'] in ('','SCORE'):
+        label='PUBLISH SCORE'
+        if _CH['show_result'] and _CH['light'] in (5,7): label='RED / RECALL ACTIVE'
+    _set_text(_B.get('dash_publish'),label)
+    _set_text(_L.get('ch_pick'), 'LIST ▼  ' + (_SELECTED[1][:18] if _SELECTED else 'NONE'))
     _set_text(_B.get('ch_result_LEAD'), (_ch_display_name('lead') if _ch_display_name('lead') != 'NOT SET' else 'LEAD')[:12])
     _set_text(_B.get('ch_result_CHASE'), (_ch_display_name('chase') if _ch_display_name('chase') != 'NOT SET' else 'CHASE')[:12])
-    _set_text(_L.get('ch_mode'), 'MODE: ' + {'T':'TANDEM','S':'SOLO','Q':'QUALIFYING'}[_CH['mode']])
+    _set_text(_L.get('ch_mode'), 'MODE: ' + {'T':'TANDEM','S':'SOLO','Q':'QUALIFYING','P':'PRACTICE'}[_CH['mode']])
     _set_text(_L.get('ch_score'), '%d / %d' % (_CH['score'], _CH['max']))
     _set_text(_L.get('dash_score_view'), '%d / %d' % (_CH['score'], _CH['max']))
     _set_text(_B.get('dash_res_lead'), 'WIN: ' + _ch_display_name('lead')[:13])
@@ -1557,7 +1604,7 @@ def _ch_refresh():
     _set_text(_L.get('ch_status'), ('SECRET RESULT: ' + (_CH['result'] or 'NOT SET') +
               ('  [PUBLISHED]' if _CH['show_result'] else '  [HIDDEN]')))
     _ch_highlight_selected_result()
-    for mode, name in (('T','TANDEM'),('S','SOLO'),('Q','QUALIFY')):
+    for mode, name in (('T','TANDEM'),('S','SOLO'),('Q','QUALIFY'),('P','PRACTICE')):
         _set_text(_B.get('ch_mode_'+mode), ('> ' if _CH['mode']==mode else '') + name)
         b = _B.get('dash_mode_'+mode)
         if b:
@@ -1580,23 +1627,23 @@ def _ch_ui():
     _button('ch_back', 'BACK', 525, 12, 78, 30, _ch_back, _BLUE, group='championship')
     _label('ch_mode', 'MODE: TANDEM', 18, 57, 285, 20, 13, _YELLOW, group='championship')
     _button('ch_prev', '<', 313, 51, 30, 30, _ch_select(-1), _BLUE, group='championship')
-    _label('ch_pick', 'SELECTED: NONE', 352, 55, 200, 21, 10, _TEXT, group='championship')
+    _L['ch_pick'] = _button('ch_pick','LIST ▼',349,52,210,25,_pick('',78,10),_BLUE,group='championship',size=10)
     _button('ch_next', '>', 565, 51, 30, 30, _ch_select(1), _BLUE, group='championship')
-    for i, (mode,name) in enumerate((('T','TANDEM'),('S','SOLO'),('Q','QUALIFY'))):
-        _button('ch_mode_'+mode, name, 18+i*194, 83, 187, 34, _ch_mode(mode), _BLUE, group='championship')
+    for i, (mode,name) in enumerate((('T','TANDEM'),('S','SOLO'),('Q','QUALIFY'),('P','PRACTICE'))):
+        _button('ch_mode_'+mode, name, 18+i*146, 83, 139, 34, _ch_mode(mode), _BLUE, group='championship')
     _label('ch_lead_caption', 'LEAD / SOLO DRIVER — SELECT OR TYPE NAME', 18, 132, 370, 18, 10, _MUTED, group='championship')
     nm = ac.addTextInput(_APP, '')
-    ac.setPosition(nm, 18, 150); ac.setSize(nm, 205, 31); ac.setFontSize(nm, 13)
+    _pos(nm, 18, 150); _size(nm, 205, 31); ac.setFontSize(nm, 13)
     _T['ch_lead_manual'] = nm; _PAGES['championship'].append(nm)
     _button('ch_lead_manual_save', 'APPLY', 229, 150, 69, 31, _ch_apply_name('lead'), _GREEN, group='championship', size=10)
-    _button('ch_assign_lead', 'SELECTED', 303, 150, 106, 31, _ch_assign('lead'), _BLUE, group='championship', size=10)
+    _button('ch_assign_lead', 'LIST ▼', 303, 150, 106, 31, _pick('lead',182), _BLUE, group='championship', size=10)
     _button('ch_swap', 'SWAP LEAD / CHASE', 418, 150, 176, 31, _ch_swap, _BLUE, group='championship', size=10)
     _label('ch_chase_caption', 'CHASE DRIVER — SELECT OR TYPE NAME', 18, 193, 370, 18, 10, _MUTED, group='championship')
     nm2 = ac.addTextInput(_APP, '')
-    ac.setPosition(nm2, 18, 211); ac.setSize(nm2, 205, 31); ac.setFontSize(nm2, 13)
+    _pos(nm2, 18, 211); _size(nm2, 205, 31); ac.setFontSize(nm2, 13)
     _T['ch_chase_manual'] = nm2; _PAGES['championship'].append(nm2)
     _button('ch_chase_manual_save', 'APPLY', 229, 211, 69, 31, _ch_apply_name('chase'), _GREEN, group='championship', size=10)
-    _button('ch_assign_chase', 'SELECTED', 303, 211, 106, 31, _ch_assign('chase'), _BLUE, group='championship', size=10)
+    _button('ch_assign_chase', 'LIST ▼', 303, 211, 106, 31, _pick('chase',243), _BLUE, group='championship', size=10)
     _button('ch_sync', 'SYNC TO DRIVERS', 418, 211, 176, 31, _ch_sync, _BLUE, group='championship', size=10)
     _label('ch_light_h', 'START SIGNAL', 18, 258, 200, 18, 11, _YELLOW, group='championship')
     _button('ch_start_auto', 'START', 18, 281, 92, 34,
@@ -1606,7 +1653,7 @@ def _ch_ui():
                 _ch_light(stage), col, group='championship', size=10)
     _label('ch_message_title', 'ANNOUNCE (Arabic / English - 96 UTF-8 bytes max)', 18, 323, 440, 18, 10, _MUTED, group='championship')
     msg=ac.addTextInput(_APP, '')
-    ac.setPosition(msg, 18, 345); ac.setSize(msg, 456, 31); ac.setFontSize(msg, 12)
+    _pos(msg, 18, 345); _size(msg, 456, 31); ac.setFontSize(msg, 12)
     _T['champ_message']=msg; _PAGES['championship'].append(msg)
     _button('ch_send_message', 'SEND', 484, 345, 108, 31, _ch_announce, _GREEN, group='championship')
     _button('ch_quick_wait', 'WAIT FOR GREEN', 18, 380, 140, 30, _ch_quick('WAIT FOR GREEN'), _BLUE, group='championship', size=10)
@@ -1615,10 +1662,10 @@ def _ch_ui():
     _button('ch_clear_message', 'CLEAR MSG', 459, 380, 135, 30, _ch_clear_message, _RED, group='championship', size=10)
     _label('ch_score_caption', 'QUALIFYING - PRIVATE UNTIL PUBLISHED', 18, 420, 370, 18, 10, _MUTED, group='championship')
     _label('ch_score', '0 / 100', 395, 417, 193, 22, 15, _YELLOW, group='championship')
-    sc=ac.addTextInput(_APP, ''); ac.setPosition(sc, 18, 442); ac.setSize(sc, 74, 31)
+    sc=ac.addTextInput(_APP, ''); _pos(sc, 18, 442); _size(sc, 74, 31)
     _set_text(sc, str(_CH['score'])); _T['ch_score_input']=sc; _PAGES['championship'].append(sc)
     _button('ch_setscore', 'SET SCORE', 99, 442, 90, 31, _ch_set_numeric('score'), _BLUE, group='championship', size=9)
-    mx=ac.addTextInput(_APP, ''); ac.setPosition(mx, 200, 442); ac.setSize(mx, 74, 31)
+    mx=ac.addTextInput(_APP, ''); _pos(mx, 200, 442); _size(mx, 74, 31)
     _set_text(mx, str(_CH['max'])); _T['ch_max_input']=mx; _PAGES['championship'].append(mx)
     _button('ch_setmax', 'SET MAX', 281, 442, 87, 31, _ch_set_numeric('max'), _BLUE, group='championship', size=9)
     _button('ch_score_dec', '-5', 377, 442, 46, 31, _ch_score('score',-5), _BLUE, group='championship')
@@ -1636,7 +1683,7 @@ def _ch_ui():
 # --- v2.5.2 organizer dashboard. Legacy CHAMP and camera pages remain usable. ---
 def _dash_input(name, text, x, y, w):
     ctrl = ac.addTextInput(_APP, '')
-    ac.setPosition(ctrl, x, y); ac.setSize(ctrl, w, 28); ac.setFontSize(ctrl, 12)
+    _pos(ctrl, x, y); _size(ctrl, w, 28); ac.setFontSize(ctrl, 12)
     _set_text(ctrl, text)
     _T[name] = ctrl
     _PAGES['dashboard'].append(ctrl)
@@ -1682,13 +1729,11 @@ def _dash_sync_score_fields():
 
 
 def _dash_publish(*args):
-    _dash_sync_score_fields()
     _ch_publish()
 
 
 def _dash_result(code):
     def cb(*a):
-        if code == 'SCORE': _dash_sync_score_fields()
         _ch_set_result(code)()
     return cb
 
@@ -1703,21 +1748,21 @@ def _dash_ui():
     _button('dash_chat', 'HIDE CHAT', 303, 8, 137, 30, _chat_toggle, _GREEN, group='dashboard', size=10)
     _label('dash_sub', 'RACE CONTROL  |  CHAMPIONSHIP R01', 16, 39, 417, 19, 10, _MUTED, group='dashboard')
     _dash_section('ROUND MODE', 62)
-    for i, (code, text) in enumerate((('T','TANDEM'),('S','SOLO'),('Q','QUALIFYING'))):
-        _button('dash_mode_'+code, text, 13+i*145, 83, 140, 30,
+    for i, (code, text) in enumerate((('T','TANDEM'),('S','SOLO'),('Q','QUALIFYING'),('P','PRACTICE'))):
+        _button('dash_mode_'+code, text, 13+i*109, 83, 103, 30,
                 _dash_mode(code), _BLUE, group='dashboard', size=11)
     _dash_section('DRIVERS  (CONNECTED OR MANUAL NAME)', 119)
     _button('dash_prev', '<', 13, 140, 34, 25, _prev, _PANEL, group='dashboard', size=13)
-    _label('dash_selected', 'SELECTED: -', 55, 143, 335, 20, 11, _TEXT, group='dashboard')
+    _L['dash_selected'] = _button('dash_selected','LIST ▼',52,140,347,25,_pick('',166,10),_BLUE,group='dashboard',size=10)
     _button('dash_next', '>', 405, 140, 35, 25, _next, _PANEL, group='dashboard', size=13)
     _label('dash_lead_lbl', 'LEAD', 14, 173, 65, 20, 11, _YELLOW, group='dashboard')
     _dash_input('dash_lead', _CH['leadName'], 81, 170, 231)
     _button('dash_apply_lead', 'APPLY', 315, 170, 61, 29, _dash_apply('lead'), _GREEN, group='dashboard', size=10)
-    _button('dash_assign_lead', '+', 382, 170, 57, 29, _dash_assign('lead'), _BLUE, group='dashboard', size=13)
+    _button('dash_assign_lead', 'LIST ▼', 382, 170, 57, 29, _pick('lead',200), _BLUE, group='dashboard', size=10)
     _label('dash_chase_lbl', 'CHASE', 14, 207, 65, 20, 11, _YELLOW, group='dashboard')
     _dash_input('dash_chase', _CH['chaseName'], 81, 204, 231)
     _button('dash_apply_chase', 'APPLY', 315, 204, 61, 29, _dash_apply('chase'), _GREEN, group='dashboard', size=10)
-    _button('dash_assign_chase', '+', 382, 204, 57, 29, _dash_assign('chase'), _BLUE, group='dashboard', size=13)
+    _button('dash_assign_chase', 'LIST ▼', 382, 204, 57, 29, _pick('chase',234), _BLUE, group='dashboard', size=10)
     _dash_section('START CONTROL', 240)
     for i, (name, label, cb, color) in enumerate((
         ('start','START',_ch_start_sequence,_GREEN),
@@ -1766,6 +1811,7 @@ def _dash_ui():
 
 
 def _layout(mode=None):
+    if _pick_open: _pick_close()
     global _MODE
     if mode:
         _MODE = mode
@@ -1781,7 +1827,7 @@ def _layout(mode=None):
         width, height = 468, 540
     elif _MODE == 'championship':
         width, height = 620, 595
-    ac.setSize(_APP, width, height)
+    _size(_APP, width, height)
     _visible(_PAGES['dashboard'], _MODE == 'dashboard')
     _visible(_PAGES['main'], _MODE == 'main')
     # Messages are now an independent TDJMessages app, never embedded here.
@@ -1802,13 +1848,13 @@ def _layout(mode=None):
     # Put SHOW/HIDE UNDER SYNC in both widths. Previous hidden-layout x=264,y=8
     # overlapped CAM (x=266..311,y=8..39), so SHOW wrongly opened camera settings.
     # Keep it away from the speed readout and the camera buttons at y=143.
-    ac.setPosition(_B['messages_toggle'], 324, 101)
+    _pos(_B['messages_toggle'], 324, 101)
     if 'ch_open' in _B:
-        ac.setPosition(_B['ch_open'], 378 if width == 814 else 13, 8 if width == 814 else 255)
-        ac.setSize(_B['ch_open'], 118, 31)
+        _pos(_B['ch_open'], 378 if width == 814 else 13, 8 if width == 814 else 255)
+        _size(_B['ch_open'], 118, 31)
     if _MODE == 'main' and width == 445:
-        ac.setSize(_APP, 445, 292)
-    ac.setSize(_B['messages_toggle'], 105, 30)
+        _size(_APP, 445, 292)
+    _size(_B['messages_toggle'], 105, 30)
     # Built-in title and icon compete for 30 px in the top-left corner.
     # Draw our own visible cone/checkered-flag logo once; keep app icon in taskbar.
     try:
@@ -1821,13 +1867,13 @@ def _layout(mode=None):
     positions = (684, 763) if width == 814 else ((494, 573) if _MODE == 'championship' else (315, 394))
     for key, x, w in (('top_settings',positions[0],75),('top_mini',positions[1],43)):
         if key in _B:
-            ac.setPosition(_B[key], x, 8)
-            ac.setSize(_B[key], w, 31)
+            _pos(_B[key], x, 8)
+            _size(_B[key], w, 31)
     _set_text(_B.get('include'), 'DRIVER IN NAME: ' + ('ON' if _CONFIG.get('include_driver') else 'OFF'))
     _set_text(_L.get('preview'), 'Example: ' + _preview_name())
     if _MODE == 'main':
-        ac.setPosition(_L['status'], 12, 374 if _SHOW_MESSAGES else 238)
-        ac.setSize(_L['status'], 790 if _SHOW_MESSAGES else 420, 18)
+        _pos(_L['status'], 12, 374 if _SHOW_MESSAGES else 238)
+        _size(_L['status'], 790 if _SHOW_MESSAGES else 420, 18)
     _refresh_drift_labels()
     if _MODE == 'camera_settings':
         _set_text(_L.get('camera_source'), 'Mouse input: ' + _mouse_source_label())
@@ -1837,7 +1883,7 @@ def _render_ui():
     global _APP
     _APP = ac.newApp('TDJRaceControl')
     ac.setTitle(_APP, '')
-    ac.setSize(_APP, 814, 253)
+    _size(_APP, 814, 253)
     try:
         ac.setBackgroundColor(_APP, .043, .058, .078)
         ac.setBackgroundOpacity(_APP, .96)
@@ -1847,8 +1893,8 @@ def _render_ui():
         pass
     logo = ac.addLabel(_APP, '')
     _L['logo'] = logo
-    ac.setPosition(logo, 11, 8)
-    ac.setSize(logo, 35, 34)
+    _pos(logo, 11, 8)
+    _size(logo, 35, 34)
     try:
         ac.drawBorder(logo, 0)
         ac.setBackgroundTexture(logo, 'apps/python/TDJRaceControl/assets/header.png')
@@ -1864,7 +1910,7 @@ def _render_ui():
     # Always-visible left control block, width 438 pixels.
     _label('driver_caption', 'DRIVER', 13, 51, 62, 18, 10, _MUTED)
     _button('prev', '<', 72, 47, 30, 31, _prev, size=12)
-    _label('driver', 'Loading...', 111, 50, 178, 28, 13, _YELLOW)
+    _L['driver'] = _button('driver','LIST ▼',111,50,178,25,_pick('',76,5),_BLUE,group='main',size=10)
     _button('next', '>', 289, 47, 30, 31, _next, size=12)
     _button('refresh', 'SYNC', 324, 47, 105, 31, _refresh_drivers, size=11)
     _label('angle_caption', 'DRIFT ANGLE', 18, 86, 182, 18, 10, _MUTED)
@@ -1955,7 +2001,7 @@ def acMain(ac_version):
         try:
             if not _APP:
                 _APP = ac.newApp('TDJRaceControl')
-            ac.setSize(_APP, 320, 90)
+            _size(_APP, 320, 90)
             _button('error', 'UI initialization failed - check py_log', 8, 36, 300, 40, lambda *a: None)
         except Exception:
             pass
@@ -2104,3 +2150,126 @@ def acShutdown():
             _REC.acShutdown()
         except Exception:
             pass
+
+
+_xy={}
+_wh={}
+_hidden=set()
+_mask=set()
+_anchor=None
+
+def _pos(b,x,y):
+    _xy[b]=(x,y)
+    return ac.setPosition(b,x,y)
+
+def _size(b,w,h):
+    _wh[b]=(w,h)
+    return ac.setSize(b,w,h)
+
+def _vis(b,v):
+    if v: _hidden.discard(b)
+    else: _hidden.add(b)
+    return ac.setVisible(b,0 if b in _mask else v)
+
+def _cover(left,top,bottom):
+    global _mask
+    covered=set()
+    for b,(x,y) in _xy.items():
+        if b in _pick_controls or b==_APP: continue
+        w,h=_wh.get(b,(0,0))
+        if x<left+374 and x+w>left and y<bottom and y+h>top:
+            covered.add(b)
+    for b in _mask-covered:
+        ac.setVisible(b,int(b not in _hidden))
+    for b in covered-_mask:
+        ac.setVisible(b,0)
+    _mask=covered
+
+_pick_controls=[]
+_pick_open=False
+_pick_rows=[]
+_pick_page=0
+_pick_role=''
+_pick_y=0
+_pick_count=10
+
+def _pick_close(*a):
+    global _pick_open
+    _pick_open=False
+    for b in _pick_controls: ac.setVisible(b,0)
+    _cover(0,-2,-1)
+
+def _pick_action(i):
+    def click(*a):
+        if not _pick_open: return
+        if i==12: return _pick_close()
+        if i>=10: return _pick_draw(_pick_page+(-1 if i==10 else 1))
+        if i>=len(_pick_rows): return
+        item=_pick_rows[i]
+        if item not in _drivers():
+            _pick_draw(_pick_page)
+            ac.setText(_pick_controls[12],'CHANGED | CLOSE')
+            return
+        _pick_close()
+        _pick_accept(item)
+    return click
+
+def _pick_draw(page):
+    global _pick_page,_pick_rows
+    roster=_drivers()
+    n=_pick_count
+    pages=max(1,(len(roster)+n-1)//n)
+    _pick_page=max(0,min(pages-1,page))
+    _pick_rows=roster[n*_pick_page:n*(_pick_page+1)]
+    left={200:65,234:65,166:25,182:35,243:35,78:185,101:16,76:14}.get(_pick_y,16)
+    _cover(left,_pick_y,_pick_y+27*(max(1,len(_pick_rows))+1))
+    for i,b in enumerate(_pick_controls):
+        ac.setBackgroundOpacity(b,1)
+        ac.setFontSize(b,13 if i<10 else 10)
+        ac.setSize(b,374 if i<10 else (252 if i==10 and pages==1 else (126 if i<12 else 122)),27)
+        if i==11 and pages==1:
+            ac.setVisible(b,0)
+            continue
+        if i<10:
+            show=i<max(1,len(_pick_rows))
+            ac.setVisible(b,int(show))
+            if not show: continue
+            label='No drivers connected'
+            if _pick_rows:
+                idx,name=_pick_rows[i]
+                label='#%d   %s'%(idx,name[:40])
+            ac.setPosition(b,left,_pick_y+27*i)
+        else:
+            ac.setVisible(b,1)
+            ac.setPosition(b,left+126*(i-10),_pick_y+27*max(1,len(_pick_rows)))
+            label=['REFRESH  (%d)'%len(roster) if pages==1 else '< PREV','NEXT >','%d/%d   CLOSE'%(_pick_page+1,pages)][i-10]
+        ac.setText(b,label)
+
+def _pick(role,y,n=10):
+    def click(*a):
+        global _pick_role,_pick_open,_pick_y,_pick_count
+        global _anchor
+        if _pick_open:
+            _pick_close()
+            if _anchor==y: return
+        _anchor=y
+        _pick_role,_pick_y,_pick_count=role,y,n
+        while len(_pick_controls)<13:
+            i=len(_pick_controls)
+            b=_button('listrow'+str(i),'',16,y,374 if i<10 else 122,25,_pick_action(i),_BLUE,group=None)
+            _pick_controls.append(b)
+        
+        _pick_open=True
+        _pick_draw(0)
+    click.picker=True
+    return click
+
+def _pick_accept(item):
+    global _SELECTED
+    _SELECTED=item
+    _update_driver()
+    if _pick_role: _ch_assign(_pick_role,item)()
+
+def _wire_lead():
+    name=_ch_display_name('lead') if _CH['leadName'] or _CH['lead'] >= 0 else ''
+    return name or ('ALL' if _CH['mode']=='P' else '')

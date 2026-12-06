@@ -139,7 +139,7 @@ local function toSession(index)
   return tonumber(car.sessionID) or -1
 end
 local opNumbers = {S=1, L=2, M=3, R=4, C=5, N=6}
-local modeNumbers = {T=1, S=2, Q=3}
+local modeNumbers = {T=1, S=2, Q=3,P=2}
 local function process(raw)
   raw = raw:gsub('[\r\n]+$', '')
   local t = {}
@@ -176,6 +176,12 @@ local function process(raw)
   }
   -- 140-byte championship event, safely below the original-server 175-byte cap.
   -- Announcements are transient; state/results repeat for new connections.
+  for i=#netQueue,1,-1 do
+    local p=netQueue[i]
+    if p.channel=='state' and p.data.op==2 and p.data.light~=values.light then
+      table.remove(netQueue,i)
+    end
+  end
   queueNet('state', values, kind ~= 'M', 'CHAMP '..kind)
   local leadName=hexDecode(t[12],40)
   local chaseName=hexDecode(t[13],40)

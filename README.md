@@ -1,10 +1,14 @@
 # TDJ Championship Edition  🏁
 
-**Tournament Edition — 2026 R01** | Organizer **v2.5.10** · Driver **v1.2**
+**Tournament Edition — 2026 R01** | Organizer **v2.5.18** · Driver **v1.2**
 
 ![TDJ Championship concept cover](docs/images/github-cover.jpg)
 
 > **PUBLIC REPOSITORY:** The owner has approved public distribution of Organizer and Driver packages. Only install Organizer on the tournament administrator PC. This is a beta project, not a validated production release.
+
+تحديث المنظّم فقط. يبقى المتسابقون على الإصدار 1.2. اختبر إشارات الانطلاق ونشر النتائج على السيرفر قبل البطولة.
+
+The source under src matches the Organizer variant of the HUD. The Driver v1.2 installer is unchanged. Practice uses SOLO with a temporary announcement on Driver v1.2. Replay timing remains approximate.
 
 ## Overview | نبذة عن المشروع
 
@@ -32,7 +36,7 @@ TDJ is an Assetto Corsa tournament-control toolkit with separate Content Manager
 
 ## Images | الصور
 
-The following pictures are a mixture of **approved design concepts** and **actual earlier-build screenshots**. They are not all captures from Organizer v2.5.10.
+The following pictures are a mixture of **approved design concepts** and **actual earlier-build screenshots**. They are not all captures from Organizer v2.5.18.
 
 | Organizer design concept | Messages dock concept |
 |:--:|:--:|
@@ -52,11 +56,11 @@ The following pictures are a mixture of **approved design concepts** and **actua
 
 ## Download and installation | التحميل والتثبيت
 
-The current installer archives are under [`releases/`](releases/). **Keep this repository PUBLIC: Organizer is not for public distribution.**
+The current installer archives are under [`releases/`](releases/). Install Organizer only on the race control PC. Drivers keep v1.2.
 
 | Audience | File |
 | --- | --- |
-| Organizer only | `TDJ_Organizer_2026R01_v2.5.10_SAFE_REPLAY_CLOSE_CM.zip` |
+| Organizer only | [Organizer v2.5.18](releases/TDJ_Organizer_v2.5.18_Start_Lights_CM.zip?raw=true) |
 | Drivers | `TDJ_Driver_2026R01_v1.2_DUAL_CHANNEL_CM.zip` |
 
 1. Close Assetto Corsa completely.
@@ -86,7 +90,8 @@ The current installer archives are under [`releases/`](releases/). **Keep this r
 
 | Component | Version | Main change |
 | --- | --- | --- |
-| Organizer | **2.5.10** | Safer Quick Replay shutdown; prevents force-kill of a still-attached engine window (Windows live test pending) |
+| Organizer | **2.5.18** | Driver lists, Practice Run, qualifying score publishing and automatic START retries. Green lasts three seconds. Simulation only, live server testing pending. |
+| Organizer | 2.5.10 | Safer Quick Replay shutdown; prevents force-kill of a still-attached engine window (Windows live test pending) |
 | Organizer | 2.5.9 | Improved replay trimming / duration handling, timeline feedback |
 | Organizer | 2.5.8 | Extra CSP race-state fallback channel to handle server limitations |
 | Organizer | 2.5.6 | Removed duplicated internal Messages logo/title; keeps native window title |
