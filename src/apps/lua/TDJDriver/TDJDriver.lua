@@ -7,6 +7,7 @@
 local state={seq=-1,mode=1,lead=-1,chase=-1,leadName='',chaseName='',light=0,winner=-1,score=0,maxScore=100,
   result='',resultTime=-1000,announcement='',announceTime=-1000,published=0,online=false,messageCleared=false}
 local eventError=nil
+local preferences = ac.storage({startVolume = 45, backgroundOpacity = 100, themeIndex = 1})
 local audioPlayers={}
 local yellowElapsed=0
 -- The audio files are byte-identical to the supplied Start_Lights.rar sounds.
@@ -19,10 +20,11 @@ local function tone(name)
     if not player then
       player=ui.MediaPlayer()
       player:setSource('./'..filename):setAutoPlay(false)
-      player:setVolume(0.9)
       audioPlayers[filename]=player
     end
-    player:play()
+    local volume = math.max(0, math.min(100, preferences.startVolume))
+    player:setVolume(volume / 100)
+    if volume > 0 then player:play() end
   end)
   if not ok and ac.log then ac.log('TDJ Driver audio: '..tostring(err)) end
 end
@@ -329,45 +331,71 @@ local function headline()
   return 'DRIVERS TO START LINE  |  توجه إلى خط الانطلاق'
 end
 
+local hudScale = 1
+local function point(x, y)
+  return vec2(x * hudScale, y * hudScale)
+end
+local function background(r,g,b,alpha)
+  return rgbm(r,g,b,alpha * preferences.backgroundOpacity / 100)
+end
 local function paintText(t,size,x,y,color,center,maxWidth)
+  size = size * hudScale
+  if maxWidth then maxWidth = maxWidth * hudScale end
   t=tostring(t or '')
   if maxWidth then
     -- Use font metrics where supported; no tiny fixed font for announcements.
     if ui.measureDWriteText then
       local success,measured=pcall(ui.measureDWriteText,t,size)
       if success and measured and measured.x then
-        while measured.x>maxWidth and size>16 do
+        while measured.x>maxWidth and size>16 * hudScale do
           size=size-1
           success,measured=pcall(ui.measureDWriteText,t,size)
           if not success or not measured or not measured.x then break end
         end
       end
     else
-      size=math.max(17, math.min(size, maxWidth / math.max(1,#t*.52)))
+      size=math.max(17 * hudScale, math.min(size, maxWidth / math.max(1,#t*.52)))
     end
   end
   if center then
     local success,measured=pcall(function() return ui.measureDWriteText(t,size) end)
-    if success and measured and measured.x then x=x-measured.x/2 end
+    if success and measured and measured.x then x=x-measured.x/(2*hudScale) end
   end
   if ui.dwriteDrawText then
-    local done=pcall(ui.dwriteDrawText,t,size,vec2(math.max(5,x),y),color)
+    if preferences.backgroundOpacity < 55 then
+      local edge = rgbm(0,0,0,1)
+      local origin = math.max(5,x)
+      for _,offset in ipairs({{-1,0},{1,0},{0,-1},{0,1}}) do
+        ui.dwriteDrawText(t,size,point(origin+offset[1],y+offset[2]),edge)
+      end
+    end
+    local done=pcall(ui.dwriteDrawText,t,size,point(math.max(5,x),y),color)
     if done then return end
   end
-  ui.setCursor(vec2(math.max(5,x),y));ui.text(t)
+  ui.setCursor(point(math.max(5,x),y));ui.text(t)
 end
-local colors={rgbm(0.99,0.68,0.09,1),rgbm(0.77,0.98,0.20,1),
-  rgbm(0.27,0.91,0.62,1),rgbm(0.21,0.71,0.93,1),rgbm(0.84,0.31,0.99,1)}
+local themes = {
+  {name='Classic', colors={rgbm(0.99,0.68,0.09,1),rgbm(0.77,0.98,0.20,1),
+  rgbm(0.27,0.91,0.62,1),rgbm(0.21,0.71,0.93,1),rgbm(0.84,0.31,0.99,1)}},
+  {name='Carbon', dark=true, colors={rgbm(.09,.10,.12,1),rgbm(.23,.25,.27,1),rgbm(.09,.10,.12,1)}},
+  {name='Midnight Blue', dark=true, colors={rgbm(.04,.09,.19,1),rgbm(.10,.32,.48,1),rgbm(.04,.09,.19,1)}},
+  {name='Desert Sand', colors={rgbm(.78,.62,.42,1),rgbm(.97,.87,.66,1),rgbm(.81,.66,.45,1)}}
+}
+local function currentThemeIndex()
+  local index = tonumber(preferences.themeIndex)
+  return themes[index] and index or 1
+end
 local white=rgbm(1,1,1,1)
-local dark=rgbm(0.07,0.08,0.09,0.95)
+
 local RED=rgbm(1,.08,.13,1)
 local YELLOW=rgbm(1,.89,.02,1)
 local GREEN=rgbm(.35,1,.04,1)
-local function gradientColor(t)
-  local n=math.min(4,math.max(1,math.floor(t*4)+1))
-  local a=(t*4)-(n-1)
+local function gradientColor(t, colors)
+  local position = t * (#colors-1)
+  local n = math.min(#colors-1, math.floor(position)+1)
+  local a = position-(n-1)
   local c1,c2=colors[n],colors[n+1]
-  return rgbm(c1.r+(c2.r-c1.r)*a,c1.g+(c2.g-c1.g)*a,c1.b+(c2.b-c1.b)*a,1)
+  return background(c1.r+(c2.r-c1.r)*a,c1.g+(c2.g-c1.g)*a,c1.b+(c2.b-c1.b)*a,1)
 end
 -- Reference video: first three red lamps fill left-to-right; GO lights only fourth green.
 -- Manual RED/STOP: all four red. Manual YELLOW: all four yellow.
@@ -383,44 +411,70 @@ end
 function script.windowMain(dt)
   -- Preserve the existing 960x112 readable HUD dimensions and placement.
   local w,h=960,124
-  ui.drawRectFilled(vec2(0,0),vec2(w,h),rgbm(.05,.06,.08,.91),23)
+  local space = ui.windowSize()
+  hudScale = math.max(0.1,math.min(space.x/w, space.y/h))
+  local theme = themes[currentThemeIndex()]
+  local caption = (theme.dark or preferences.backgroundOpacity < 55) and white or rgbm(0,0,0,1)
+  ui.drawRectFilled(point(0,0),point(w,h),background(.05,.06,.08,.91),23*hudScale)
   for i=0,47 do
     local x=9+i*(942/48)
-    ui.drawRectFilled(vec2(x,9),vec2(x+942/48+0.8,91),gradientColor((i+.5)/48),0)
+    ui.drawRectFilled(point(x,9),point(x+942/48+0.8,91),gradientColor((i+.5)/48, theme.colors),0)
   end
   -- Inner dark panels match the Start Lights reference bar.
-  ui.drawRectFilled(vec2(28,46),vec2(265,77),dark,8)
-  ui.drawRectFilled(vec2(695,46),vec2(932,77),dark,8)
-  ui.drawRectFilled(vec2(365,11),vec2(595,48),rgbm(0,0,0,0.97),19)
+  ui.drawRectFilled(point(28,46),point(265,77),background(.07,.08,.09,.95),8*hudScale)
+  ui.drawRectFilled(point(695,46),point(932,77),background(.07,.08,.09,.95),8*hudScale)
+  ui.drawRectFilled(point(365,11),point(595,48),background(0,0,0,0.97),19*hudScale)
   local chasemode=state.mode==1
   local left=chasemode and driverName('chase') or driverName('lead')
   local right=chasemode and driverName('lead') or (state.mode==3 and 'QUALIFYING' or state.mode==4 and 'جولة تجريبية' or 'SOLO RUN')
-  paintText(chasemode and 'CHASE' or 'DRIVER',25,146,12,rgbm(0,0,0,1),true,240)
-  paintText(chasemode and 'LEAD' or (state.mode==3 and 'QUALIFYING' or state.mode==4 and 'PRACTICE RUN' or 'SOLO'),25,813,12,rgbm(0,0,0,1),true,240)
+  paintText(chasemode and 'CHASE' or 'DRIVER',25,146,12,caption,true,240)
+  paintText(chasemode and 'LEAD' or (state.mode==3 and 'QUALIFYING' or state.mode==4 and 'PRACTICE RUN' or 'SOLO'),25,813,12,caption,true,240)
   -- DWrite visually renders lower than its Y anchor. Use Y=41 to center
   -- both driver names within their 46..77 dark strips (not beneath them).
   paintText(left,25,146,41,rgbm(1,.97,.15,1),true,215)
   paintText(right,25,813,41,rgbm(1,.97,.15,1),true,215)
   for i=1,4 do
-    local center=vec2(397+(i-1)*54.5,29)
-    ui.drawCircleFilled(center,17,lampColor(i))
-    if ui.drawCircle then ui.drawCircle(center,17.4,rgbm(.06,.07,.09,.9),2) end
+    local center=point(397+(i-1)*54.5,29)
+    ui.drawCircleFilled(center,17*hudScale,lampColor(i))
+    if ui.drawCircle then ui.drawCircle(center,17.4*hudScale,rgbm(.06,.07,.09,.9),2*hudScale) end
   end
   -- Real OAA badge to the LEFT of the original Oman Digital Motorsports wordmark.
   -- A compact center-only placement keeps names, lamps and announcements unobstructed.
   -- Image lies directly under start lights and over message strip.
   if ui.drawImage then
-    local ok=pcall(ui.drawImage,'./championship_logos.png',vec2(368,49),vec2(592,92),white)
+    local ok=pcall(ui.drawImage,'./championship_logos.png',point(368,49),point(592,92),white)
     if not ok and ac.log and not state._logoErrorLogged then
       state._logoErrorLogged=true
       ac.log('TDJ Driver: logo image unavailable')
     end
   end
-  ui.drawRectFilled(vec2(9,93),vec2(951,121),rgbm(.12,.13,.15,.98),6)
+  ui.drawRectFilled(point(9,93),point(951,121),background(.12,.13,.15,.98),6*hudScale)
   local message=headline()
   local msgSize=#message<=46 and 24 or 20
   -- Lift the message slightly for balanced upper/lower padding.
   if message~='' then paintText(message,msgSize,480,87,white,true,910) end
+end
+
+
+function script.windowOptions()
+  local index = currentThemeIndex()
+  ui.text('HUD 1.8  |  Background theme')
+  for i,theme in ipairs(themes) do
+    if i==2 or i==4 then ui.sameLine() end
+    local label = (index==i and '> ' or '') .. theme.name
+    if ui.button(label,vec2(130,23)) then preferences.themeIndex=i end
+  end
+  local volume = ui.slider('Start light volume', preferences.startVolume, 0, 100, '%.0f%%')
+  volume = math.floor(volume + 0.5)
+  if volume ~= preferences.startVolume then
+    preferences.startVolume = volume
+    for _,player in pairs(audioPlayers) do player:setVolume(volume/100) end
+  end
+  if ui.button('Test beep') then tone('short') end
+  local opacity = ui.slider('Background opacity', preferences.backgroundOpacity, 0, 100, '%.0f%%')
+  opacity = math.floor(opacity + 0.5)
+  if opacity ~= preferences.backgroundOpacity then preferences.backgroundOpacity = opacity end
+  ui.text('Resize the HUD by dragging its lower-right corner.')
 end
 
 -- Organizer edition only: same driver HUD also displays OWN local messages.

@@ -1,14 +1,14 @@
 # TDJ Championship Edition  🏁
 
-**Tournament Edition — 2026 R01** | Organizer **v2.5.18** · Driver **v1.2**
+**Tournament Edition — 2026 R01** | Organizer **v2.5.18** · Driver HUD **v1.8**
 
 ![TDJ Championship concept cover](docs/images/github-cover.jpg)
 
 > **PUBLIC REPOSITORY:** The owner has approved public distribution of Organizer and Driver packages. Only install Organizer on the tournament administrator PC. This is a beta project, not a validated production release.
 
-تحديث المنظّم فقط. يبقى المتسابقون على الإصدار 1.2. اختبر إشارات الانطلاق ونشر النتائج على السيرفر قبل البطولة.
+نسخة المنظّم 2.5.18 ولوحة المتسابق 1.8.
 
-The source under src matches the Organizer variant of the HUD. The Driver v1.2 installer is unchanged. Practice uses SOLO with a temporary announcement on Driver v1.2. Replay timing remains approximate.
+Installing Organizer v2.5.18 also installs its bundled HUD. Apply the HUD v1.8 archive afterwards if you want its display options on the organizer PC. Replay timing remains approximate.
 
 ## Overview | نبذة عن المشروع
 
@@ -28,6 +28,19 @@ TDJ is an Assetto Corsa tournament-control toolkit with separate Content Manager
 - Clip capture and experimental **Quick Replay** (library, timeline seek, zoom)
 
 ### Driver / نسخة المتسابق
+
+[دليل المتسابق المصوّر | Driver HUD guide](docs/images/driver-hud-v1.8-ar.png)
+
+### تغيير شعار البطولة | Customize the championship logo
+
+1. أغلق اللعبة واحتفظ بنسخة من ملف الشعار الأصلي. مساره داخل مجلد اللعبة هو `assettocorsa/apps/lua/TDJDriver/championship_logos.png`.
+2. افتح الصورة في محرر صور مثل GIMP أو Photoshop. ضع شعار بطولتك في مساحة **480 × 96 بكسل**. حافظ على تناسب الشعار واترك المساحة المحيطة به شفافة.
+3. صدّر الصورة بصيغة **PNG** بنفس الاسم `championship_logos.png` واستبدل الملف. افتح اللعبة وشغّل **TDJ Driver HUD** لمعاينة الشعار تحت إشارات الانطلاق.
+4. الشعار ملف محلي. لعرضه عند الجميع، وزّع الصورة على السايقين لاستبدالها في نفس المسار، أو استبدلها داخل نسخة من حزمة التثبيت في `apps/lua/TDJDriver/` قبل توزيعها. احتفظ بالصورة المخصّصة لإعادة تطبيقها بعد تحديث الحزمة.
+
+To use your championship branding, back up the original PNG and edit it in an image editor. Keep the 480 × 96 transparent canvas and the original filename. Replace the file at the path above and reopen the HUD. Each PC needs a copy. You can also replace the image in your tournament’s installer before distributing it.
+
+
 
 - Small in-game HUD with driver names and round type
 - Start lights, sound cues and announcements
@@ -56,12 +69,12 @@ The following pictures are a mixture of **approved design concepts** and **actua
 
 ## Download and installation | التحميل والتثبيت
 
-The current installer archives are under [`releases/`](releases/). Install Organizer only on the race control PC. Drivers keep v1.2.
+The current installer archives are under [`releases/`](releases/). Install Organizer only on the race control PC. Drivers can install HUD v1.8.
 
 | Audience | File |
 | --- | --- |
 | Organizer only | [Organizer v2.5.18](releases/TDJ_Organizer_v2.5.18_Start_Lights_CM.zip?raw=true) |
-| Drivers | `TDJ_Driver_2026R01_v1.2_DUAL_CHANNEL_CM.zip` |
+| Drivers | [Driver HUD v1.8](releases/TDJ_HUD_v1.8_Clean_Overlay.zip?raw=true) |
 
 1. Close Assetto Corsa completely.
 2. Drag the appropriate ZIP file into **Content Manager** and install.
@@ -97,7 +110,8 @@ The current installer archives are under [`releases/`](releases/). Install Organ
 | Organizer | 2.5.6 | Removed duplicated internal Messages logo/title; keeps native window title |
 | Organizer | 2.5.5 | Messenger icon path + readable selected-result button labels |
 | Organizer | 2.5.2 | Independent Messages window and organizer layout integration |
-| Driver | **1.2** | Dual-channel fallback for race state/targeted HUD transport (real multiplayer testing needed) |
+| Driver HUD | **1.8** | Local start light volume, four themes, background opacity and window resizing. Open TDJ HUD Options to customize the display. |
+| Driver | 1.2 | Dual-channel fallback for race state/targeted HUD transport (real multiplayer testing needed) |
 
 ---
 
